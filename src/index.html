@@ -1,0 +1,572 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Updater</title>
+<style>
+  :root {
+    --bg: #f5f5f7; --card: #ffffff; --text: #1d1d1f; --muted: #6e6e73; --line: #e5e5ea;
+    --accent: #0a84ff; --accent-weak: #e8f2ff; --ok: #248a3d; --ok-weak: #e6f4ea;
+    --warn: #b25000; --warn-weak: #fff3e0; --err: #d70015; --err-weak: #fde8ea;
+    --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1c1c1e; --card: #2c2c2e; --text: #f5f5f7; --muted: #98989d; --line: #3a3a3c;
+      --accent-weak: #0a3a6b; --ok: #30d158; --ok-weak: #123d20; --warn: #ffb340; --warn-weak: #4a3410;
+      --err: #ff6961; --err-weak: #4d1a1a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+         background: var(--bg); color: var(--text); -webkit-font-smoothing: antialiased; }
+  main { max-width: 1040px; margin: 0 auto; padding: 24px 24px 40px; }
+  header { display: flex; align-items: center; gap: 16px; margin-bottom: 20px; }
+  header .title { flex: 1; min-width: 0; }
+  header .sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  header .logo { width: 44px; height: 44px; border-radius: 11px; flex: none;
+                 background: linear-gradient(160deg, #3aa0ff, #0060df); display: grid; place-items: center; }
+  header h1 { font-size: 22px; margin: 0; letter-spacing: -.01em; }
+  header .sub { color: var(--muted); font-size: 13px; }
+  header .actions { display: flex; gap: 8px; flex: none; }
+  button { font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--text);
+           padding: 6px 14px; border-radius: 8px; cursor: pointer; white-space: nowrap; }
+  button:hover:not(:disabled) { border-color: var(--muted); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  button.primary:hover:not(:disabled) { filter: brightness(1.08); }
+  button:disabled { opacity: .45; cursor: default; }
+  button.icon { padding: 3px 7px; border: none; background: transparent; color: var(--muted); border-radius: 6px; }
+  button.icon:hover:not(:disabled) { background: var(--bg); color: var(--text); }
+  .card { background: var(--card); border-radius: 12px; box-shadow: 0 1px 2px rgba(0,0,0,.06);
+          margin-bottom: 18px; overflow: hidden; }
+  .card > h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted);
+               margin: 0; padding: 14px 18px 10px; display: flex; align-items: center; gap: 10px; }
+  .card > h2 .right { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 400; }
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; font-weight: 500; color: var(--muted); font-size: 12px; padding: 6px 10px;
+       border-bottom: 1px solid var(--line); }
+  td { padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  tr:last-child td { border-bottom: none; }
+  tr.off td:not(.keep) { opacity: .45; }
+  td.sel { width: 36px; padding-left: 18px; }
+  td.prod b { display: block; font-weight: 600; }
+  td.prod span { color: var(--muted); font-size: 12.5px; }
+  td.cmd code { font-family: var(--mono); font-size: 12px; background: var(--bg); padding: 2px 6px;
+                border-radius: 5px; color: var(--muted); word-break: break-all; }
+  td.status { width: 170px; }
+  td.tools { width: 150px; text-align: right; white-space: nowrap; padding-right: 14px; }
+  .chip { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 2px 9px;
+          border-radius: 99px; background: var(--bg); color: var(--muted); white-space: nowrap; }
+  .chip.ok { background: var(--ok-weak); color: var(--ok); }
+  .chip.upd { background: var(--warn-weak); color: var(--warn); }
+  .chip.run { background: var(--accent-weak); color: var(--accent); }
+  .chip.err { background: var(--err-weak); color: var(--err); }
+  .spin { width: 10px; height: 10px; border: 2px solid currentColor; border-right-color: transparent;
+          border-radius: 50%; animation: s .8s linear infinite; }
+  @keyframes s { to { transform: rotate(360deg); } }
+  input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--accent); }
+  .switch { position: relative; display: inline-block; width: 34px; height: 20px; vertical-align: middle; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .switch span { position: absolute; inset: 0; background: var(--line); border-radius: 99px; transition: .2s; cursor: pointer; }
+  .switch span::before { content: ""; position: absolute; width: 16px; height: 16px; left: 2px; top: 2px;
+                         background: #fff; border-radius: 50%; transition: .2s; box-shadow: 0 1px 2px rgba(0,0,0,.3); }
+  .switch input:checked + span { background: var(--ok); }
+  .switch input:checked + span::before { transform: translateX(14px); }
+  .foot { padding: 12px 18px; display: flex; gap: 8px; align-items: center; border-top: 1px solid var(--line); flex-wrap: wrap; }
+  .foot .muted { color: var(--muted); font-size: 13px; }
+  .sched { padding: 6px 18px 18px; display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+  .sched label { display: flex; align-items: center; gap: 8px; }
+  select, input[type=time], input[type=text] { font: inherit; padding: 5px 8px; border-radius: 7px;
+       border: 1px solid var(--line); background: var(--card); color: var(--text); }
+  .next { width: 100%; color: var(--muted); font-size: 13px; }
+  .next b { color: var(--text); font-weight: 600; }
+  pre { margin: 0; padding: 14px 18px; font: 12px/1.45 var(--mono); max-height: 320px; overflow: auto;
+        background: var(--bg); border-top: 1px solid var(--line); white-space: pre-wrap; word-break: break-word; }
+  .banner { padding: 10px 18px; font-size: 13px; border-top: 1px solid var(--line); }
+  .banner.ok { background: var(--ok-weak); color: var(--ok); }
+  .banner.err { background: var(--err-weak); color: var(--err); }
+  .banner.info { background: var(--accent-weak); color: var(--accent); }
+  dialog { border: none; border-radius: 14px; padding: 0; width: min(520px, 92vw); background: var(--card);
+           color: var(--text); box-shadow: 0 20px 60px rgba(0,0,0,.3); }
+  dialog::backdrop { background: rgba(0,0,0,.3); }
+  dialog form { padding: 20px 22px; display: grid; gap: 12px; }
+  dialog h3 { margin: 0 0 4px; font-size: 17px; }
+  dialog label { display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); }
+  dialog input[type=text] { width: 100%; color: var(--text); }
+  dialog input.mono { font-family: var(--mono); font-size: 12.5px; }
+  dialog .hint { font-size: 12px; color: var(--muted); }
+  dialog .hint a { color: var(--accent); cursor: pointer; }
+  dialog .btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+  .toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: #1d1d1f; color: #fff;
+           padding: 9px 16px; border-radius: 9px; font-size: 13px; opacity: 0; transition: opacity .25s; pointer-events: none; }
+  .toast.show { opacity: .95; }
+  .offline { position: sticky; top: 0; z-index: 5; background: var(--warn-weak); color: var(--warn);
+             text-align: center; padding: 8px; font-size: 13px; }
+  .intro { padding: 0 18px 16px; color: var(--muted); font-size: 13px; max-width: 760px; }
+  #notListed .nl { padding: 12px 18px; border-top: 1px solid var(--line); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 13px; }
+  #notListed .nl code { font-family: var(--mono); font-size: 12px; background: var(--bg); padding: 1px 6px; border-radius: 5px; }
+  details { border-top: 1px solid var(--line); padding: 10px 18px; font-size: 13px; }
+  details summary { cursor: pointer; }
+  details .ig { display: flex; align-items: center; gap: 10px; padding: 4px 0; }
+  .note { display: block; font-size: 11.5px; color: var(--muted); margin-top: 3px; max-width: 260px; }
+  .bye { text-align: center; padding: 80px 20px; color: var(--muted); }
+</style>
+</head>
+<body>
+<main id="app">
+  <header>
+    <div class="logo"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 3v5h5"/><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M20 21v-5h-5"/></svg></div>
+    <div class="title">
+      <h1>Updater</h1>
+      <div class="sub" id="lastrun">–</div>
+    </div>
+    <div class="actions">
+      <button id="btnCheck" title="Fragt Homebrew, für welche Programme es neue Versionen gibt">Nach Updates suchen</button>
+      <button id="btnRunAll">Alle aktualisieren</button>
+      <button id="btnRunSel" class="primary">Ausgewählte aktualisieren</button>
+    </div>
+  </header>
+
+  <section class="card">
+    <h2>Programme <span class="right" id="checked"></span></h2>
+    <table>
+      <thead><tr>
+        <th class="sel"><input type="checkbox" id="selAll" title="Alle auswählen"></th>
+        <th>Produkt</th><th>Befehl</th><th>Status</th><th style="text-align:right;padding-right:14px">Aktiv · Bearbeiten</th>
+      </tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div id="runBanner"></div>
+    <div class="foot">
+      <button id="btnAdd">+ Eintrag hinzufügen</button>
+      <button id="btnEditConf" title="Die Liste als Textdatei in TextEdit öffnen">Als Text bearbeiten</button>
+      <span class="muted" id="selInfo"></span>
+    </div>
+  </section>
+
+  <section class="card" id="adoptCard">
+    <h2>Programme zu Homebrew überführen
+      <span class="right"><button id="btnScan">Installierte Programme prüfen</button></span></h2>
+    <div class="intro" id="adoptIntro">Findet Programme in deinem Programme-Ordner, die du von Hand installiert hast, die es aber auch bei
+      Homebrew gibt. Nach der Übernahme hält der Updater sie automatisch aktuell. Einstellungen und Daten der Programme bleiben dabei erhalten.</div>
+    <div id="adoptBody" hidden>
+      <table>
+        <thead><tr><th class="sel"><input type="checkbox" id="adSelAll" title="Alle empfohlenen auswählen"></th>
+          <th>Programm</th><th>Homebrew-Name</th><th>Hinweis</th><th style="text-align:right;padding-right:14px">Aktion</th></tr></thead>
+        <tbody id="adRows"></tbody>
+      </table>
+      <div id="adoptBanner"></div>
+      <div class="foot">
+        <label class="muted" title="Wenn deine installierte Version nicht genau der aktuellen Homebrew-Version entspricht, kann Homebrew sie nicht einfach übernehmen. Dann wird die neueste Version darüber installiert – Einstellungen und Daten bleiben erhalten.">
+          <input type="checkbox" id="adForce" checked> Bei abweichender Version neueste Version installieren</label>
+        <span style="flex:1"></span>
+        <button id="btnAdopt" class="primary" disabled>Ausgewählte übernehmen</button>
+      </div>
+      <div id="notListed"></div>
+      <details id="ignoredBox" hidden><summary class="muted">Ausgeblendete Programme</summary><div id="ignoredList"></div></details>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Automatischer Lauf</h2>
+    <div class="sched">
+      <label><span class="switch"><input type="checkbox" id="schOn"><span></span></span> Wöchentlich automatisch aktualisieren</label>
+      <label>am <select id="schDay">
+        <option value="1">Montag</option><option value="2">Dienstag</option><option value="3">Mittwoch</option>
+        <option value="4">Donnerstag</option><option value="5">Freitag</option><option value="6">Samstag</option>
+        <option value="0">Sonntag</option></select></label>
+      <label>um <input type="time" id="schTime" step="60"> Uhr</label>
+      <button id="btnSched" class="primary" disabled>Speichern</button>
+      <div class="next" id="next"></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Protokoll
+      <span class="right"><button id="btnLog">Ganzes Protokoll öffnen</button></span></h2>
+    <pre id="log">–</pre>
+  </section>
+
+  <div style="text-align:center"><button id="btnQuit" class="icon">Fenster schließen</button></div>
+</main>
+
+<dialog id="dlg">
+  <form method="dialog" id="dlgForm">
+    <h3 id="dlgTitle">Eintrag</h3>
+    <label>Produkt<input type="text" id="fProd" required placeholder="z. B. Spotify"></label>
+    <label>Was es macht<input type="text" id="fDesc" placeholder="z. B. Musik-Streaming"></label>
+    <label>Befehl<input type="text" id="fCmd" class="mono" required placeholder="brew upgrade --cask spotify"></label>
+    <div class="hint">Vorlagen:
+      <a data-t="cask">Homebrew-App</a> ·
+      <a data-t="formula">Kommandozeilen-Programm</a> ·
+      <a data-t="mas">App Store (mas)</a></div>
+    <div class="btns">
+      <button type="button" id="dlgCancel">Abbrechen</button>
+      <button type="submit" class="primary" value="ok">Übernehmen</button>
+    </div>
+  </form>
+</dialog>
+<div class="toast" id="toast"></div>
+
+<script>
+const TOKEN = new URLSearchParams(location.search).get('t') || sessionStorage.getItem('updTok') || '';
+sessionStorage.setItem('updTok', TOKEN);
+history.replaceState(null, '', '/');
+
+let S = { entries: [], schedule: {}, run: {} };
+let outdated = null, selected = new Set(), pollTimer = null, schedDirty = false, editIdx = null;
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+async function api(path, body) {
+  const opt = { headers: { 'X-Token': TOKEN } };
+  if (body !== undefined) { opt.method = 'POST'; opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
+  let r;
+  try { r = await fetch(path, opt); }
+  catch (e) { offline(); throw new Error('Keine Verbindung zum Updater-Dienst. Er wird gerade neu verbunden – bitte gleich noch einmal versuchen.'); }
+  if (isOffline) online();
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || ('Fehler ' + r.status));
+  return j;
+}
+// --- Verbindung verloren? Automatisch neu verbinden
+let isOffline = false, reconnectTimer = null;
+function offline() {
+  if (isOffline) return; isOffline = true;
+  let b = $('offline');
+  if (!b) { b = document.createElement('div'); b.id = 'offline'; document.body.prepend(b); }
+  b.className = 'offline'; b.textContent = 'Verbindung zum Updater-Dienst unterbrochen – verbinde neu …';
+  reconnectTimer = setInterval(() => fetch('/api/ping', { headers: { 'X-Token': TOKEN } })
+    .then(r => { if (r.ok) { online(); load().catch(() => {}); } }).catch(() => {}), 3000);
+}
+function online() {
+  isOffline = false; clearInterval(reconnectTimer); reconnectTimer = null;
+  const b = $('offline'); if (b) b.remove();
+}
+function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2600); }
+
+// --- Status je Eintrag aus "brew outdated" ableiten
+function updateInfo(cmd) {
+  if (!outdated) return null;
+  let m = cmd.match(/^brew upgrade --cask\s+(\S+)\s*$/);
+  if (m) { const c = outdated.casks[m[1]]; return c ? { upd: true, text: `${c.installed} → ${c.current}` } : { upd: false }; }
+  if (/^brew upgrade(\s+--formula)?\s*$/.test(cmd)) {
+    const n = Object.keys(outdated.formulae).length + (/--formula/.test(cmd) ? 0 : Object.keys(outdated.casks).length);
+    return n ? { upd: true, text: `${n} Update${n > 1 ? 's' : ''}`, title: Object.keys(outdated.formulae).join(', ') } : { upd: false };
+  }
+  m = cmd.match(/^brew upgrade(?:\s+--formula)?\s+(\S+)\s*$/);
+  if (m) { const f = outdated.formulae[m[1]]; return f ? { upd: true, text: `${f.installed} → ${f.current}` } : { upd: false }; }
+  return null;
+}
+function statusChip(i, e) {
+  const rs = (S.run.status || {})[i];
+  if (rs === 'läuft') return '<span class="chip run"><span class="spin"></span>läuft …</span>';
+  if (rs === 'wartet') return '<span class="chip run">wartet</span>';
+  if (rs === 'ok') return '<span class="chip ok">✓ erledigt</span>';
+  if (rs === 'fehler') return '<span class="chip err">✗ Fehler</span>';
+  if (rs === 'übersprungen') return '<span class="chip">übersprungen</span>';
+  if (!e.enabled) return '<span class="chip">deaktiviert</span>';
+  const u = updateInfo(e.cmd);
+  if (!u) return '<span class="chip">–</span>';
+  return u.upd ? `<span class="chip upd" title="${esc(u.title || '')}">Update: ${esc(u.text)}</span>` : '<span class="chip ok">aktuell</span>';
+}
+
+function render() {
+  const running = !!S.run.running || !!adoptTimer;
+  $('rows').innerHTML = S.entries.map((e, i) => `
+    <tr class="${e.enabled ? '' : 'off'}">
+      <td class="sel"><input type="checkbox" data-sel="${i}" ${selected.has(i) ? 'checked' : ''} ${e.enabled && !running ? '' : 'disabled'}></td>
+      <td class="prod"><b>${esc(e.product)}</b><span>${esc(e.desc)}</span></td>
+      <td class="cmd"><code>${esc(e.cmd)}</code></td>
+      <td class="status">${statusChip(String(i), e)}</td>
+      <td class="tools keep">
+        <label class="switch" title="Aktiv: wird bei „Alle“ und beim automatischen Lauf ausgeführt"><input type="checkbox" data-en="${i}" ${e.enabled ? 'checked' : ''} ${running ? 'disabled' : ''}><span></span></label>
+        <button class="icon" data-up="${i}" title="Nach oben" ${i === 0 || running ? 'disabled' : ''}>↑</button>
+        <button class="icon" data-down="${i}" title="Nach unten" ${i === S.entries.length - 1 || running ? 'disabled' : ''}>↓</button>
+        <button class="icon" data-edit="${i}" title="Bearbeiten" ${running ? 'disabled' : ''}>✎</button>
+        <button class="icon" data-del="${i}" title="Löschen" ${running ? 'disabled' : ''}>✕</button>
+      </td>
+    </tr>`).join('') || '<tr><td colspan="5" style="padding:24px;text-align:center;color:var(--muted)">Die Liste ist leer.</td></tr>';
+
+  const active = S.entries.map((e, i) => e.enabled ? i : -1).filter(i => i >= 0);
+  const nSel = active.filter(i => selected.has(i)).length;
+  $('selAll').checked = active.length > 0 && nSel === active.length;
+  $('selAll').indeterminate = nSel > 0 && nSel < active.length;
+  $('selAll').disabled = running;
+  $('btnRunSel').textContent = running ? 'Update läuft …' : `Ausgewählte aktualisieren (${nSel})`;
+  $('btnRunSel').disabled = running || !nSel;
+  $('btnRunAll').disabled = running || !active.length;
+  $('btnCheck').disabled = running;
+  $('btnAdd').disabled = $('btnEditConf').disabled = running;
+  $('selInfo').textContent = `${active.length} aktiv · ${S.entries.length - active.length} deaktiviert`;
+  $('checked').textContent = outdated ? `Stand der Prüfung: ${outdated.checked} Uhr` : '';
+
+  const lr = S.lastRun;
+  let res = lr ? lr.result : '';
+  const mm = res.match(/(\d+) erfolgreich, (\d+) fehlgeschlagen/);
+  if (mm) res = +mm[2] ? `${mm[2]} Fehler` : `alle ${mm[1]} erfolgreich`;
+  $('lastrun').textContent = lr ? `Letzter Lauf: ${fmtTime(lr.time)} · ${res}` : 'Noch kein Update-Lauf protokolliert';
+
+  if (!schedDirty) {
+    const s = S.schedule;
+    $('schOn').checked = !!s.enabled;
+    $('schDay').value = String(s.weekday ?? 1);
+    $('schTime').value = `${String(s.hour ?? 10).padStart(2, '0')}:${String(s.minute ?? 0).padStart(2, '0')}`;
+    $('btnSched').disabled = true;
+  }
+  $('schDay').disabled = $('schTime').disabled = !$('schOn').checked;
+  $('next').innerHTML = schedDirty ? 'Noch nicht gespeichert.' : esc(S.next).replace(/: (.*)$/, ': <b>$1</b>');
+}
+function fmtTime(ts) {
+  const m = ts.match(/^(\d{4})-(\d\d)-(\d\d) (\d\d:\d\d)/);
+  return m ? `${m[3]}.${m[2]}.${m[1]}, ${m[4]} Uhr` : ts;
+}
+
+async function load() {
+  S = await api('/api/state');
+  if (!load.done) { S.entries.forEach((e, i) => e.enabled && selected.add(i)); load.done = true; }
+  render();
+  if (S.run.running) startPolling(); else showLog();
+}
+async function showLog() {
+  try { const r = await api('/api/log'); setLog(r.log); } catch (e) {}
+}
+function setLog(text) {
+  const pre = $('log');
+  const atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 30;
+  pre.textContent = (text || '').trim() || 'Noch keine Einträge.';
+  if (atBottom) pre.scrollTop = pre.scrollHeight;
+}
+async function saveEntries(entries) {
+  try { S = await api('/api/entries', { entries }); render(); }
+  catch (e) { alert(e.message); load(); }
+}
+
+// --- Updates ausführen
+async function run(ids) {
+  try {
+    await api('/api/run', { ids });
+    S.run = { running: true, status: Object.fromEntries(ids.map(i => [String(i), 'wartet'])) };
+    $('runBanner').innerHTML = '<div class="banner info">Update läuft – Fenster kann offen bleiben. Falls nötig, fragt ein Fenster nach deinem Mac-Passwort.</div>';
+    render(); startPolling();
+  } catch (e) { alert(e.message); }
+}
+function startPolling() {
+  clearInterval(pollTimer);
+  pollTimer = setInterval(async () => {
+    try {
+      const r = await api('/api/run');
+      S.run = r; setLog(r.log); render();
+      if (!r.running) {
+        clearInterval(pollTimer); pollTimer = null;
+        const vals = Object.values(r.status || {});
+        const ok = vals.filter(v => v === 'ok').length, bad = vals.filter(v => v === 'fehler').length;
+        $('runBanner').innerHTML = r.message ? `<div class="banner err">${esc(r.message)}</div>`
+          : bad ? `<div class="banner err">${ok} erfolgreich, ${bad} fehlgeschlagen – Details im Protokoll unten.</div>`
+          : `<div class="banner ok">Fertig: alle ${ok} Updates erfolgreich.</div>`;
+        const st = await api('/api/state'); S.lastRun = st.lastRun; S.run = r; render();
+        if (outdated) checkOutdated(true);
+      }
+    } catch (e) {}
+  }, 1000);
+}
+async function checkOutdated(quiet) {
+  const b = $('btnCheck'); b.disabled = true; b.textContent = 'Prüfe …';
+  try { outdated = await api('/api/outdated'); S.run.status = {}; render();
+        const n = Object.keys(outdated.casks).length + Object.keys(outdated.formulae).length;
+        if (!quiet) toast(n ? `${n} Update${n > 1 ? 's' : ''} verfügbar` : 'Alles aktuell'); }
+  catch (e) { if (!quiet) alert('Prüfung fehlgeschlagen: ' + e.message); }
+  b.textContent = 'Nach Updates suchen'; render();
+}
+
+// --- Programme zu Homebrew überführen
+let scanData = null, adSel = new Set(), adoptTimer = null, AD = { status: {}, msg: {} };
+const KIND = {
+  ok:       ['ok',  'empfohlen', ''],
+  auto:     ['',    'aktualisiert sich selbst', 'Übernahme möglich, aber meist nicht nötig.'],
+  pkg:      ['upd', 'Installationspaket', 'Wird neu installiert und greift ins System ein – nur übernehmen, wenn du sicher bist.'],
+  appstore: ['',    'App Store', 'Wird über den App Store aktualisiert.'],
+};
+async function doScan() {
+  const b = $('btnScan'); b.disabled = true; b.textContent = 'Prüfe …';
+  try {
+    scanData = await api('/api/scan');
+    adSel = new Set(scanData.candidates.filter(c => c.kind === 'ok' && !c.ignored && !c.running).map(c => c.token));
+    AD = { status: {}, msg: {} };
+    $('adoptBody').hidden = false; $('adoptBanner').innerHTML = '';
+    renderAdopt();
+  } catch (e) { alert('Prüfung fehlgeschlagen: ' + e.message); }
+  b.disabled = false; b.textContent = 'Erneut prüfen';
+}
+function adChip(c) {
+  const st = AD.status[c.token], m = AD.msg[c.token] || '';
+  if (st === 'läuft') return '<span class="chip run"><span class="spin"></span>wird übernommen …</span>';
+  if (st === 'wartet') return '<span class="chip run">wartet</span>';
+  if (st === 'ok') return `<span class="chip ok">✓ ${esc(m || 'übernommen')}</span>`;
+  if (st === 'fehler') return `<span class="chip err">✗ Fehler</span><span class="note">${esc(m)}</span>`;
+  const [cls, label, note] = KIND[c.kind];
+  return `<span class="chip ${cls}">${label}</span>` + (c.running ? '<span class="note">⚠︎ läuft gerade – vor der Übernahme beenden</span>'
+    : note ? `<span class="note">${note}</span>` : '');
+}
+function renderAdopt() {
+  if (!scanData) return;
+  const busy = !!(adoptTimer || S.run.running);
+  const vis = scanData.candidates.filter(c => !c.ignored);
+  const ign = scanData.candidates.filter(c => c.ignored);
+  $('adRows').innerHTML = vis.map(c => `
+    <tr class="${c.kind === 'appstore' ? 'off' : ''}">
+      <td class="sel"><input type="checkbox" data-ad="${esc(c.token)}" ${adSel.has(c.token) ? 'checked' : ''} ${c.kind === 'appstore' || busy || AD.status[c.token] === 'ok' ? 'disabled' : ''}></td>
+      <td class="prod"><b>${esc(c.app.replace(/\.app$/, ''))}</b><span>${esc(c.desc)}</span></td>
+      <td class="cmd"><code>${esc(c.token)}</code></td>
+      <td class="status keep">${adChip(c)}</td>
+      <td class="tools keep">${c.kind === 'appstore' || AD.status[c.token] === 'ok' ? '' :
+        `<button class="icon" data-ign="${esc(c.token)}" title="Nicht mehr vorschlagen" ${busy ? 'disabled' : ''}>Ausblenden</button>`}</td>
+    </tr>`).join('') || '<tr><td colspan="5" style="padding:20px;text-align:center;color:var(--muted)">Keine weiteren Programme gefunden, die Homebrew übernehmen kann. 🎉</td></tr>';
+  const selectable = vis.filter(c => c.kind !== 'appstore' && AD.status[c.token] !== 'ok');
+  const n = selectable.filter(c => adSel.has(c.token)).length;
+  $('adSelAll').checked = n > 0 && n === selectable.length;
+  $('adSelAll').indeterminate = n > 0 && n < selectable.length;
+  $('adSelAll').disabled = busy || !selectable.length;
+  $('btnAdopt').disabled = busy || !n;
+  $('btnAdopt').textContent = adoptTimer ? 'Übernahme läuft …' : `Ausgewählte übernehmen (${n})`;
+  $('btnScan').disabled = busy;
+
+  const nl = scanData.notListed;
+  let h = '';
+  if (nl.length) h += `<div class="nl"><span>Schon über Homebrew installiert, aber nicht in deiner Update-Liste:
+      ${nl.map(x => `<code title="${esc(x.desc)}">${esc(x.name || x.token)}</code>`).join(' ')}</span>
+      <button id="btnAddNl" ${busy ? 'disabled' : ''}>Zur Update-Liste hinzufügen</button></div>`;
+  if (!scanData.formulaListed) h += `<div class="nl"><span>Kommandozeilen-Programme (<code>brew install …</code>) werden noch nicht aktualisiert.</span>
+      <button id="btnAddFormula" ${busy ? 'disabled' : ''}>„brew upgrade --formula“ hinzufügen</button></div>`;
+  $('notListed').innerHTML = h;
+  $('ignoredBox').hidden = !ign.length;
+  $('ignoredList').innerHTML = ign.map(c => `<div class="ig"><span>${esc(c.app.replace(/\.app$/, ''))} <code>${esc(c.token)}</code></span>
+      <button class="icon" data-unign="${esc(c.token)}">wieder anzeigen</button></div>`).join('');
+}
+$('btnScan').onclick = doScan;
+$('adRows').addEventListener('change', e => {
+  const t = e.target.dataset.ad; if (t === undefined) return;
+  e.target.checked ? adSel.add(t) : adSel.delete(t); renderAdopt();
+});
+$('adSelAll').addEventListener('change', e => {
+  scanData.candidates.filter(c => !c.ignored && c.kind !== 'appstore' && AD.status[c.token] !== 'ok')
+    .forEach(c => e.target.checked ? adSel.add(c.token) : adSel.delete(c.token));
+  renderAdopt();
+});
+$('adoptCard').addEventListener('click', async e => {
+  const ig = e.target.dataset.ign, un = e.target.dataset.unign;
+  if (ig || un) {
+    await api('/api/ignore', { token: ig || un, ignore: !!ig }).catch(x => alert(x.message));
+    scanData.candidates.forEach(c => { if (c.token === (ig || un)) c.ignored = !!ig; });
+    adSel.delete(ig); renderAdopt();
+  }
+  if (e.target.id === 'btnAddNl') {
+    try { S = await api('/api/addentries', { items: scanData.notListed }); scanData.notListed = [];
+          S.entries.forEach((x, i) => x.enabled && selected.add(i)); render(); renderAdopt(); toast('Zur Update-Liste hinzugefügt'); }
+    catch (x) { alert(x.message); }
+  }
+  if (e.target.id === 'btnAddFormula') {
+    try { S = await api('/api/addentries', { items: [{ name: 'Homebrew-Programme', desc: 'Alle Kommandozeilen-Programme', cmd: 'brew upgrade --formula' }] });
+          scanData.formulaListed = true; S.entries.forEach((x, i) => x.enabled && selected.add(i)); render(); renderAdopt(); toast('Hinzugefügt'); }
+    catch (x) { alert(x.message); }
+  }
+});
+$('btnAdopt').onclick = async () => {
+  const items = scanData.candidates.filter(c => adSel.has(c.token) && !c.ignored && c.kind !== 'appstore' && AD.status[c.token] !== 'ok');
+  const running = items.filter(c => c.running).map(c => c.app.replace(/\.app$/, ''));
+  if (running.length && !confirm(`Bitte zuerst beenden: ${running.join(', ')}\n\nTrotzdem fortfahren? (Laufende Programme werden übersprungen.)`)) return;
+  const pk = items.filter(c => c.kind === 'pkg').map(c => c.app.replace(/\.app$/, ''));
+  if (pk.length && !confirm(`${pk.join(', ')} ${pk.length > 1 ? 'werden' : 'wird'} über ein Installationspaket neu installiert. Fortfahren?`)) return;
+  try {
+    await api('/api/adopt', { items: items.map(c => ({ token: c.token, app: c.app, name: c.app.replace(/\.app$/, ''), desc: c.desc })),
+                              force: $('adForce').checked });
+    AD = { status: Object.fromEntries(items.map(c => [c.token, 'wartet'])), msg: {} };
+    $('adoptBanner').innerHTML = '<div class="banner info">Übernahme läuft. Falls nötig, fragt ein Fenster nach deinem Mac-Passwort.</div>';
+    adoptTimer = setInterval(pollAdopt, 1000); renderAdopt(); render();
+  } catch (e) { alert(e.message); }
+};
+async function pollAdopt() {
+  try {
+    const r = await api('/api/adopt');
+    AD = r; setLog(r.log); renderAdopt();
+    if (!r.running) {
+      clearInterval(adoptTimer); adoptTimer = null;
+      const v = Object.values(r.status), ok = v.filter(x => x === 'ok').length, bad = v.filter(x => x === 'fehler').length;
+      $('adoptBanner').innerHTML = bad ? `<div class="banner err">${ok} übernommen, ${bad} nicht möglich – Gründe stehen in der Spalte „Hinweis“.</div>`
+        : `<div class="banner ok">Fertig: ${ok} Programm${ok === 1 ? '' : 'e'} übernommen und in die Update-Liste eingetragen.</div>`;
+      const st = await api('/api/state'); S = st; S.entries.forEach((x, i) => x.enabled && selected.add(i));
+      render(); renderAdopt();
+    }
+  } catch (e) {}
+}
+
+// --- Ereignisse
+$('rows').addEventListener('click', e => {
+  const t = e.target.closest('[data-up],[data-down],[data-edit],[data-del]'); if (!t) return;
+  const list = S.entries.map(x => ({ ...x }));
+  if (t.dataset.up) { const i = +t.dataset.up; [list[i - 1], list[i]] = [list[i], list[i - 1]]; swapSel(i, i - 1); saveEntries(list); }
+  if (t.dataset.down) { const i = +t.dataset.down; [list[i + 1], list[i]] = [list[i], list[i + 1]]; swapSel(i, i + 1); saveEntries(list); }
+  if (t.dataset.edit) openDialog(+t.dataset.edit);
+  if (t.dataset.del) { const i = +t.dataset.del;
+    if (confirm(`„${list[i].product}“ aus der Liste entfernen?\n(Das Programm selbst bleibt installiert.)`)) {
+      list.splice(i, 1); selected = new Set([...selected].filter(x => x !== i).map(x => x > i ? x - 1 : x)); saveEntries(list); } }
+});
+function swapSel(a, b) { const A = selected.has(a), B = selected.has(b); selected.delete(a); selected.delete(b); if (A) selected.add(b); if (B) selected.add(a); }
+$('rows').addEventListener('change', e => {
+  const t = e.target;
+  if (t.dataset.sel !== undefined) { t.checked ? selected.add(+t.dataset.sel) : selected.delete(+t.dataset.sel); render(); }
+  if (t.dataset.en !== undefined) { const i = +t.dataset.en; const list = S.entries.map(x => ({ ...x }));
+    list[i].enabled = t.checked; t.checked ? selected.add(i) : selected.delete(i); saveEntries(list); }
+});
+$('selAll').addEventListener('change', e => {
+  S.entries.forEach((x, i) => x.enabled && (e.target.checked ? selected.add(i) : selected.delete(i))); render();
+});
+$('btnRunSel').onclick = () => run(S.entries.map((e, i) => i).filter(i => S.entries[i].enabled && selected.has(i)));
+$('btnRunAll').onclick = () => run(S.entries.map((e, i) => e.enabled ? i : -1).filter(i => i >= 0));
+$('btnCheck').onclick = () => checkOutdated(false);
+$('btnLog').onclick = () => api('/api/openlog', {}).catch(e => alert(e.message));
+$('btnEditConf').onclick = () => { api('/api/editconf', {}).then(() => toast('Liste in TextEdit geöffnet – nach dem Speichern hier neu laden (⌘R)')); };
+$('btnQuit').onclick = () => window.close();
+
+// Zeitplan
+['schOn', 'schDay', 'schTime'].forEach(id => $(id).addEventListener('input', () => { schedDirty = true; $('btnSched').disabled = false; render(); }));
+$('btnSched').onclick = async () => {
+  const [h, m] = ($('schTime').value || '10:00').split(':').map(Number);
+  try {
+    S = await api('/api/schedule', { enabled: $('schOn').checked, weekday: +$('schDay').value, hour: h, minute: m });
+    schedDirty = false; render(); toast('Zeitplan gespeichert');
+  } catch (e) { alert(e.message); }
+};
+
+// Eintrag-Dialog
+function openDialog(i) {
+  editIdx = i; const e = i == null ? { product: '', desc: '', cmd: '' } : S.entries[i];
+  $('dlgTitle').textContent = i == null ? 'Eintrag hinzufügen' : 'Eintrag bearbeiten';
+  $('fProd').value = e.product; $('fDesc').value = e.desc; $('fCmd').value = e.cmd;
+  $('dlg').showModal(); $('fProd').focus();
+}
+$('btnAdd').onclick = () => openDialog(null);
+$('dlgCancel').onclick = () => $('dlg').close();
+document.querySelectorAll('[data-t]').forEach(a => a.onclick = () => {
+  const name = ($('fProd').value || 'name').toLowerCase().trim().replace(/\s+/g, '-');
+  $('fCmd').value = { cask: `brew upgrade --cask ${name}`, formula: `brew upgrade ${name}`, mas: 'mas upgrade' }[a.dataset.t];
+  $('fCmd').focus();
+});
+$('dlgForm').addEventListener('submit', ev => {
+  const e = { product: $('fProd').value.trim(), desc: $('fDesc').value.trim(), cmd: $('fCmd').value.trim(), enabled: true };
+  if (!e.product || !e.cmd) { ev.preventDefault(); return; }
+  const list = S.entries.map(x => ({ ...x }));
+  if (editIdx == null) { list.push(e); selected.add(list.length - 1); }
+  else { e.enabled = list[editIdx].enabled; list[editIdx] = e; }
+  saveEntries(list);
+});
+
+// Verbindung regelmäßig prüfen (z. B. nach dem Ruhezustand)
+setInterval(() => { if (!pollTimer && !isOffline) api('/api/ping').catch(() => {}); }, 30000);
+window.addEventListener('focus', () => { if (!pollTimer && !schedDirty) load().catch(() => {}); });
+
+load().catch(e => { document.body.innerHTML = `<div class="bye"><h2>Keine Verbindung</h2>${esc(e.message)}<br>Bitte den Updater über das Symbol auf dem Schreibtisch neu öffnen.</div>`; });
+</script>
+</body>
+</html>
