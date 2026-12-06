@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""Updater – grafische Oberfläche.
+"""Updater – app window backend.
 
-Kleiner lokaler Webserver, nur unter 127.0.0.1 erreichbar und durch ein
-zufälliges Token geschützt. Läuft als LaunchAgent (de.local.updater.gui)
-dauerhaft im Hintergrund; Updater.app öffnet nur das Fenster dazu.
+Small local web server, reachable only on 127.0.0.1 and protected by a
+random token. Runs permanently as a LaunchAgent (de.local.updater.gui);
+Updater.app only opens the window.
 """
 import atexit
 import datetime
 import json
 import os
 import plistlib
+import re
 import secrets
 import shutil
 import subprocess
@@ -25,6 +26,8 @@ CONF = os.path.join(UPD, "updates.conf")
 RUNNER = os.path.join(UPD, "updater.sh")
 ADOPTER = os.path.join(UPD, "adopt.sh")
 IGNOREFILE = os.path.join(UPD, "ignore.json")
+SETTINGS = os.path.join(UPD, "settings.json")
+LASTRUN = os.path.join(UPD, "last-run.json")
 HTML = os.path.join(UPD, "gui", "index.html")
 STATEFILE = os.path.join(UPD, ".gui")
 SCHED = os.path.join(UPD, "schedule.json")
@@ -41,7 +44,7 @@ os.environ["HOMEBREW_NO_ENV_HINTS"] = "1"
 
 
 def load_token():
-    """Token bleibt über Neustarts gleich, damit offene Fenster weiter funktionieren."""
+    """The token survives restarts so that open windows keep working."""
     try:
         with open(TOKENFILE) as f:
             t = f.read().strip()
@@ -59,12 +62,77 @@ def load_token():
 
 TOKEN = load_token()
 PORT = BASE_PORT
-DAYS = ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"]
-MONTHS = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August",
-          "September", "Oktober", "November", "Dezember"]
+LANGS = ("de", "en", "fr")
+MSG = {
+    "busy": {"de": "Es läuft bereits ein Vorgang.", "en": "Another task is already running.",
+             "fr": "Une autre opération est déjà en cours."},
+    "nosel": {"de": "Keine aktiven Einträge ausgewählt.", "en": "No active entries selected.",
+              "fr": "Aucune entrée active sélectionnée."},
+    "noapps": {"de": "Keine Programme ausgewählt.", "en": "No apps selected.", "fr": "Aucune application sélectionnée."},
+    "locked": {"de": "Während eines Vorgangs kann die Liste nicht geändert werden.",
+               "en": "The list can’t be changed while a task is running.",
+               "fr": "La liste ne peut pas être modifiée pendant une opération."},
+    "sched": {"de": "Zeitplan konnte nicht aktiviert werden: ", "en": "Could not activate the schedule: ",
+              "fr": "Impossible d’activer la planification : "},
+    "nobrew": {"de": "brew outdated lieferte keine Daten", "en": "brew outdated returned no data",
+               "fr": "brew outdated n’a renvoyé aucune donnée"},
+    "nocat": {"de": "Homebrew-Katalog nicht gefunden. Bitte im Terminal einmal „brew update“ ausführen.",
+              "en": "Homebrew catalog not found. Please run “brew update” once in Terminal.",
+              "fr": "Catalogue Homebrew introuvable. Veuillez exécuter « brew update » une fois dans le Terminal."},
+    "baddata": {"de": "Ungültige Daten", "en": "Invalid data", "fr": "Données invalides"},
+    "open": {"de": "Bitte den Updater über das Symbol auf dem Schreibtisch öffnen.",
+             "en": "Please open Updater using the icon on your desktop.",
+             "fr": "Veuillez ouvrir Updater avec l’icône sur votre bureau."},
+    "header": {"de": ["Updater – deine Update-Liste (auch über die Oberfläche bearbeitbar)",
+                      "Format pro Zeile:   Produkt | Was es macht | Befehl",
+                      "Zeilen, die mit # beginnen, sind deaktiviert."],
+               "en": ["Updater – your update list (can also be edited in the app)",
+                      "Format per line:   Product | What it does | Command",
+                      "Lines starting with # are disabled."],
+               "fr": ["Updater – votre liste de mises à jour (modifiable aussi dans l’application)",
+                      "Format par ligne :   Produit | Ce que ça fait | Commande",
+                      "Les lignes commençant par # sont désactivées."]},
+    "next": {"de": "Nächster automatischer Lauf: {}", "en": "Next automatic run: {}",
+             "fr": "Prochaine exécution automatique : {}"},
+    "off": {"de": "Automatischer Lauf ist ausgeschaltet.", "en": "Automatic run is turned off.",
+            "fr": "L’exécution automatique est désactivée."},
+}
 
 
-# --------------------------------------------------------------- Update-Liste
+def get_lang():
+    try:
+        with open(SETTINGS) as f:
+            lang = json.load(f).get("lang")
+        if lang in LANGS:
+            return lang
+    except Exception:
+        pass
+    return "en"
+
+
+def set_lang(lang):
+    if lang not in LANGS:
+        raise ValueError(lang)
+    data = {}
+    try:
+        with open(SETTINGS) as f:
+            data = json.load(f)
+    except Exception:
+        pass
+    data["lang"] = lang
+    with open(SETTINGS, "w") as f:
+        json.dump(data, f)
+
+
+def M(key):
+    return MSG[key].get(get_lang(), MSG[key]["en"])
+
+
+class UserError(RuntimeError):
+    pass
+
+
+# ---------------------------------------------------------------- update list
 def load_entries():
     entries = []
     if not os.path.exists(CONF):
@@ -82,7 +150,7 @@ def load_entries():
             p, d, c = (x.strip() for x in parts)
             if not p or not c:
                 continue
-            if disabled and ("Format" in p or ":" in p or p.startswith("-")):
+            if disabled and (p.startswith("Format") or ":" in p or p.startswith("-")):
                 continue
             entries.append({"product": p, "desc": d, "cmd": c, "enabled": not disabled})
     return entries
@@ -94,14 +162,7 @@ def _clean(s, allow_pipe=False):
 
 
 def save_entries(entries):
-    lines = [
-        "# =====================================================================",
-        "#  Updater – deine Update-Liste (auch über die Oberfläche bearbeitbar)",
-        "#  Format pro Zeile:   Produkt | Was es macht | Befehl",
-        "#  Zeilen, die mit # beginnen, sind deaktiviert.",
-        "# =====================================================================",
-        "",
-    ]
+    lines = ["# " + "=" * 69] + ["#  " + h for h in M("header")] + ["# " + "=" * 69, ""]
     for e in entries:
         p, d, c = _clean(e.get("product", "")), _clean(e.get("desc", "")), _clean(e.get("cmd", ""), True)
         if not p or not c:
@@ -116,7 +177,7 @@ def save_entries(entries):
     os.replace(tmp, CONF)
 
 
-# ------------------------------------------------------------------ Zeitplan
+# ------------------------------------------------------------------- schedule
 def load_schedule():
     if os.path.exists(SCHED):
         try:
@@ -137,18 +198,17 @@ def load_schedule():
     return s
 
 
-def next_run_text(s):
+def next_run(s):
+    """Next run as "YYYY-MM-DD HH:MM" (local time) or None."""
     if not s["enabled"]:
-        return "Automatischer Lauf ist ausgeschaltet."
+        return None
     now = datetime.datetime.now()
     py_wd = (s["weekday"] + 6) % 7  # launchd: 0 = So, 1 = Mo … / Python: 0 = Mo
     for d in range(0, 8):
         cand = (now + datetime.timedelta(days=d)).replace(hour=s["hour"], minute=s["minute"], second=0, microsecond=0)
         if cand.weekday() == py_wd and cand > now:
-            when = "heute" if d == 0 else "morgen" if d == 1 else \
-                f"{DAYS[(cand.weekday() + 1) % 7]}, {cand.day}. {MONTHS[cand.month - 1]}"
-            return f"Nächster automatischer Lauf: {when} um {cand:%H:%M} Uhr"
-    return ""
+            return cand.strftime("%Y-%m-%d %H:%M")
+    return None
 
 
 def launchctl(*args):
@@ -173,7 +233,7 @@ def apply_schedule(s):
                 "StandardErrorPath": LAUNCHD_LOG,
             }, f)
         err = ""
-        for _ in range(8):  # bootout arbeitet asynchron – kurz wiederholen
+        for _ in range(8):  # bootout is asynchronous – retry briefly
             r = launchctl("bootstrap", domain, PLIST)
             if r.returncode == 0:
                 err = ""
@@ -181,7 +241,7 @@ def apply_schedule(s):
             err = (r.stderr or r.stdout).strip()
             time.sleep(0.5)
         if err:
-            raise RuntimeError("Zeitplan konnte nicht aktiviert werden: " + err)
+            raise UserError(M("sched") + err)
     elif os.path.exists(PLIST):
         os.remove(PLIST)
     with open(SCHED, "w") as f:
@@ -189,7 +249,7 @@ def apply_schedule(s):
     return s
 
 
-# ------------------------------------------------------------- Update-Lauf
+# ----------------------------------------------------------------- update run
 RUN = {"running": False, "ids": [], "status": {}, "lines": [], "rc": None,
        "started": None, "finished": None, "log_offset": 0, "message": ""}
 RUN_LOCK = threading.Lock()
@@ -198,7 +258,7 @@ RUN_LOCK = threading.Lock()
 def start_run(ids):
     with RUN_LOCK:
         if RUN["running"] or ADOPT["running"]:
-            raise RuntimeError("Es läuft bereits ein Vorgang.")
+            raise UserError(M("busy"))
         entries = load_entries()
         pos, mapping = 0, {}
         for i, e in enumerate(entries):
@@ -207,12 +267,12 @@ def start_run(ids):
                 mapping[i] = pos
         ids = [i for i in ids if i in mapping]
         if not ids:
-            raise RuntimeError("Keine aktiven Einträge ausgewählt.")
+            raise UserError(M("nosel"))
         try:
             offset = os.path.getsize(LOG)
         except OSError:
             offset = 0
-        RUN.update(running=True, ids=ids, status={str(i): "wartet" for i in ids}, lines=[], rc=None,
+        RUN.update(running=True, ids=ids, status={str(i): "waiting" for i in ids}, lines=[], rc=None,
                    started=time.time(), finished=None, log_offset=offset, message="")
         proc = subprocess.Popen(["/bin/bash", RUNNER, "--run", ",".join(str(mapping[i]) for i in ids)],
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
@@ -228,16 +288,16 @@ def _follow(proc, ids):
         if line.startswith("▶"):
             k += 1
             if k < len(ids):
-                RUN["status"][str(ids[k])] = "läuft"
+                RUN["status"][str(ids[k])] = "running"
         elif line.strip().startswith("✓") and 0 <= k < len(ids):
             RUN["status"][str(ids[k])] = "ok"
         elif line.strip().startswith("✗") and 0 <= k < len(ids):
-            RUN["status"][str(ids[k])] = "fehler"
+            RUN["status"][str(ids[k])] = "error"
     rc = proc.wait()
     if k < 0 and rc != 0:
-        RUN["message"] = "Es läuft gerade schon ein Update (z. B. der automatische Lauf). Bitte später erneut versuchen."
+        RUN["message"] = "busy"
         for i in ids:
-            RUN["status"][str(i)] = "übersprungen"
+            RUN["status"][str(i)] = "skipped"
     RUN.update(running=False, rc=rc, finished=time.time())
 
 
@@ -254,21 +314,28 @@ def read_log(offset=None, tail=60000):
 
 
 def last_run():
-    text = read_log(tail=20000)
-    for line in reversed(text.splitlines()):
-        if "===== Ende:" in line:
-            ts, _, rest = line.partition("  ")
-            return {"time": ts.strip(), "result": rest.replace("=====", "").replace("Ende:", "").strip()}
+    """Result of the last run: {"time": "YYYY-MM-DD HH:MM:SS", "ok": n, "fail": n}."""
+    try:
+        with open(LASTRUN) as f:
+            d = json.load(f)
+        return {"time": d["time"], "ok": int(d["ok"]), "fail": int(d["fail"])}
+    except Exception:
+        pass
+    # older versions: read the result from the log
+    for line in reversed(read_log(tail=20000).splitlines()):
+        m = re.match(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\s+===== \w+: (\d+) \D+, (\d+) \D+=====", line)
+        if m:
+            return {"time": m.group(1), "ok": int(m.group(2)), "fail": int(m.group(3))}
     return None
 
 
-# --------------------------------------------------------- Veraltete Pakete
+# ----------------------------------------------------------- outdated packages
 def outdated():
     r = subprocess.run(["brew", "outdated", "--json=v2"], capture_output=True, text=True, timeout=300)
     try:
         data = json.loads(r.stdout or "{}")
     except ValueError:
-        raise RuntimeError((r.stderr or "brew outdated lieferte keine Daten").strip())
+        raise UserError((r.stderr or M("nobrew")).strip())
 
     def ver(v):
         return ", ".join(v) if isinstance(v, list) else str(v or "")
@@ -277,11 +344,11 @@ def outdated():
                      for f in data.get("formulae", [])},
         "casks": {c["name"]: {"installed": ver(c.get("installed_versions")), "current": ver(c.get("current_version"))}
                   for c in data.get("casks", [])},
-        "checked": datetime.datetime.now().strftime("%H:%M"),
+        "checked": int(time.time()),
     }
 
 
-# ------------------------------------------------- Übernahme nach Homebrew
+# --------------------------------------------------- adoption into Homebrew
 ADOPT = {"running": False, "keys": [], "status": {}, "msg": {}, "lines": [], "log_offset": 0,
          "started": None, "meta": {}, "added": []}
 
@@ -300,13 +367,13 @@ def save_ignore(tokens):
 
 
 def _cask_db():
-    """Alle Casks aus dem lokalen Homebrew-API-Cache (wird von "brew update" aktuell gehalten)."""
+    """All casks from the local Homebrew API cache (kept current by "brew update")."""
     cache = subprocess.run(["brew", "--cache"], capture_output=True, text=True).stdout.strip()
     path = os.path.join(cache, "api", "cask.jws.json")
     if not os.path.exists(path):
         subprocess.run(["brew", "update"], capture_output=True, text=True, timeout=600)
     if not os.path.exists(path):
-        raise RuntimeError("Homebrew-Katalog nicht gefunden. Bitte im Terminal einmal „brew update“ ausführen.")
+        raise UserError(M("nocat"))
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
     payload = data.get("payload", data) if isinstance(data, dict) else data
@@ -314,7 +381,7 @@ def _cask_db():
 
 
 def _app_names(cask):
-    """Namen der .app-Bundles, die ein Cask in /Applications ablegt."""
+    """Names of the .app bundles a cask puts into /Applications."""
     names, pkg = [], False
     for art in cask.get("artifacts", []) or []:
         if not isinstance(art, dict):
@@ -372,7 +439,7 @@ def scan():
             # Bei mehreren Treffern (z. B. firefox, firefox@beta) den normalen Cask bevorzugen
             info = sorted(by_app[app.lower()], key=lambda i: ("@" in i["token"], len(i["token"])))[0]
         else:
-            # Installationspakete nennen keinen App-Namen – über den Namen raten
+            # installer packages name no app – guess from the app name
             guess = app[:-4].lower().replace(" ", "-")
             info = by_token.get(guess)
             if not info or info["token"] in installed_tokens:
@@ -390,7 +457,7 @@ def scan():
 
 
 def add_entries(items):
-    """Einträge für Casks in die Liste aufnehmen (vor einem abschließenden "brew cleanup")."""
+    """Add list entries for casks (before a final "brew cleanup")."""
     entries = load_entries()
     have = {e["cmd"] for e in entries}
     new = []
@@ -413,16 +480,16 @@ def add_entries(items):
 def start_adopt(items, force):
     with RUN_LOCK:
         if RUN["running"] or ADOPT["running"]:
-            raise RuntimeError("Es läuft bereits ein Vorgang.")
+            raise UserError(M("busy"))
         items = [i for i in items if i.get("token") and i.get("app")]
         if not items:
-            raise RuntimeError("Keine Programme ausgewählt.")
+            raise UserError(M("noapps"))
         try:
             offset = os.path.getsize(LOG)
         except OSError:
             offset = 0
         keys = [i["token"] for i in items]
-        ADOPT.update(running=True, keys=keys, status={k: "wartet" for k in keys}, msg={}, lines=[],
+        ADOPT.update(running=True, keys=keys, status={k: "waiting" for k in keys}, msg={}, lines=[],
                      log_offset=offset, started=time.time(), meta={i["token"]: i for i in items}, added=[])
         args = [f"{i['token']}:{1 if force else 0}:{i['app']}" for i in items]
         proc = subprocess.Popen(["/bin/bash", ADOPTER, *args], stdout=subprocess.PIPE,
@@ -437,7 +504,7 @@ def _follow_adopt(proc):
         sym, _, rest = line.partition(" ")
         token, _, text = rest.partition(" ")
         if token in ADOPT["status"]:
-            ADOPT["status"][token] = {"▶": "läuft", "✓": "ok", "✗": "fehler"}.get(sym, ADOPT["status"][token])
+            ADOPT["status"][token] = {"▶": "running", "✓": "ok", "✗": "error"}.get(sym, ADOPT["status"][token])
             if text:
                 ADOPT["msg"][token] = text
     proc.wait()
@@ -449,7 +516,7 @@ def _follow_adopt(proc):
         ADOPT["running"] = False
 
 
-# ------------------------------------------------------------------ Server
+# --------------------------------------------------------------------- server
 class Handler(BaseHTTPRequestHandler):
     server_version = "Updater"
 
@@ -476,7 +543,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _state(self):
         s = load_schedule()
-        return {"entries": load_entries(), "schedule": s, "next": next_run_text(s), "lastRun": last_run(),
+        return {"entries": load_entries(), "schedule": s, "nextRun": next_run(s), "lastRun": last_run(), "lang": get_lang(),
                 "run": {k: RUN[k] for k in ("running", "ids", "status", "rc", "message")}}
 
     def do_GET(self):
@@ -485,7 +552,7 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         if u.path == "/":
             if not secrets.compare_digest(parse_qs(u.query).get("t", [""])[0], TOKEN):
-                return self._send(403, "<h3>Bitte den Updater über das Symbol auf dem Schreibtisch öffnen.</h3>",
+                return self._send(403, "<h3>" + M("open") + "</h3>",
                                   "text/html; charset=utf-8")
             with open(HTML, encoding="utf-8") as f:
                 return self._send(200, f.read(), "text/html; charset=utf-8")
@@ -527,24 +594,27 @@ class Handler(BaseHTTPRequestHandler):
         try:
             body = json.loads(self.rfile.read(length) or b"{}")
         except ValueError:
-            return self._send(400, {"error": "Ungültige Daten"})
+            return self._send(400, {"error": M("baddata")})
         path = urlparse(self.path).path
         try:
             if path == "/api/entries":
                 if RUN["running"] or ADOPT["running"]:
-                    raise RuntimeError("Während eines Vorgangs kann die Liste nicht geändert werden.")
+                    raise UserError(M("locked"))
                 save_entries(body.get("entries", []))
                 RUN.update(ids=[], status={})  # Positionen haben sich evtl. verschoben
                 return self._send(200, self._state())
             if path == "/api/run":
                 start_run([int(i) for i in body.get("ids", [])])
                 return self._send(200, {"ok": True})
+            if path == "/api/settings":
+                set_lang(str(body.get("lang", "")))
+                return self._send(200, {"ok": True})
             if path == "/api/adopt":
                 start_adopt(body.get("items", []), bool(body.get("force")))
                 return self._send(200, {"ok": True})
             if path == "/api/addentries":
                 if RUN["running"] or ADOPT["running"]:
-                    raise RuntimeError("Während eines Vorgangs kann die Liste nicht geändert werden.")
+                    raise UserError(M("locked"))
                 add_entries(body.get("items", []))
                 return self._send(200, self._state())
             if path == "/api/ignore":
@@ -593,8 +663,13 @@ def main():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--install-schedule"]:   # vom Installer: Zeitplan (neu) einrichten
-        sch = apply_schedule(load_schedule())
-        print(next_run_text(sch))
+    if sys.argv[1:2] == ["--set-lang"]:          # from the installer: set language
+        set_lang(sys.argv[2])
+    elif sys.argv[1:] == ["--install-schedule"]:   # from the installer: (re)create schedule
+        nxt = next_run(apply_schedule(load_schedule()))
+        if nxt:
+            fmt = {"de": "%d.%m.%Y, %H:%M", "fr": "%d/%m/%Y %H:%M"}.get(get_lang(), "%Y-%m-%d %H:%M")
+            nxt = datetime.datetime.strptime(nxt, "%Y-%m-%d %H:%M").strftime(fmt)
+        print(M("next").format(nxt) if nxt else M("off"))
     else:
         main()

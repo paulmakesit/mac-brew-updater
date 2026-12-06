@@ -1,160 +1,156 @@
 <p align="center">
-  <img src="assets/icon.png" width="112" alt="Updater-Symbol">
+  <img src="assets/icon.png" width="112" alt="Updater icon">
 </p>
 
-<h1 align="center">Updater für macOS</h1>
+<h1 align="center">Updater for macOS</h1>
 
 <p align="center">
-  <b>Alle deine Mac-Programme mit einem Klick aktuell halten – oder ganz automatisch jede Woche.</b><br>
-  Eine schlanke Oberfläche für Homebrew, die auch von Hand installierte Apps findet und übernimmt.
+  <b>Keep all your Mac apps up to date with one click – or automatically every week.</b><br>
+  A lightweight window for Homebrew that also finds manually installed apps and takes them over.
+</p>
+
+<p align="center">
+  <b>English</b> · <a href="README.de.md">Deutsch</a> · <a href="README.fr.md">Français</a>
 </p>
 
 <p align="center">
   <a href="#installation">Installation</a> ·
-  <a href="#funktionen">Funktionen</a> ·
-  <a href="#so-funktioniert-es">So funktioniert es</a> ·
-  <a href="#häufige-fragen">FAQ</a> ·
-  <a href="#english">English</a>
+  <a href="#features">Features</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#privacy--security">Privacy</a> ·
+  <a href="#faq">FAQ</a>
 </p>
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/screenshot-dark.png">
-    <img src="assets/screenshot-light.png" width="820" alt="Bildschirmfoto der Updater-Oberfläche">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/screenshot-en-dark.png">
+    <img src="assets/screenshot-en-light.png" width="820" alt="Screenshot of the Updater window">
   </picture>
 </p>
 
 ---
 
-## Warum?
+## Why?
 
-Auf fast jedem Mac sammeln sich Programme aus allen möglichen Quellen: heruntergeladene DMGs, Homebrew, der App Store.
-Einige aktualisieren sich selbst, andere nie. Wer alles aktuell halten will, klickt sich durch ein Dutzend Update-Dialoge
-– oder tippt Homebrew-Befehle ins Terminal.
+Almost every Mac collects apps from all kinds of sources: downloaded DMGs, Homebrew, the App Store.
+Some update themselves, others never do. Keeping everything current means clicking through a dozen update
+dialogs – or typing Homebrew commands into Terminal.
 
-**Updater** fasst das zusammen:
+**Updater** brings it together:
 
-- 📋 **Eine Liste** aller Updates – mit Produkt, Beschreibung und dem Befehl, der ausgeführt wird. Keine Magie, alles nachvollziehbar.
-- 🔍 **Findet von Hand installierte Apps**, die es auch bei Homebrew gibt, und übernimmt sie mit einem Klick – Einstellungen und Daten bleiben erhalten.
-- ⏰ **Läuft automatisch** jede Woche an einem Tag und zu einer Uhrzeit deiner Wahl.
-- 🍎 **Native Mac-Bausteine**: Mitteilungen, Passwortdialog, Symbol auf dem Schreibtisch, Hell- und Dunkelmodus.
-- 🪶 **Keine Abhängigkeiten**: nur Bash und das Python, das mit den Command Line Tools ohnehin auf dem Mac ist. Kein Electron, kein Node, keine Cloud.
+- 📋 **One list** of all updates – with product, description and the exact command that runs. No magic, everything is transparent.
+- 🔍 **Finds manually installed apps** that are also available on Homebrew and takes them over with one click – settings and data are kept.
+- ⏰ **Runs automatically** every week on the day and at the time you choose.
+- 🌍 **Speaks your language**: English, German and French – switchable at any time in the window.
+- 🍎 **Native Mac building blocks**: notifications, password dialog, desktop icon, light and dark mode.
+- 🔒 **Private by design**: no account, no telemetry, no cloud. Nothing leaves your Mac except Homebrew’s own downloads.
+- 🪶 **No dependencies**: only Bash and the Python that comes with the Command Line Tools. No Electron, no Node.
 
-## Funktionen
+## Features
 
 | | |
 |---|---|
-| **Nach Updates suchen** | Zeigt pro Programm „aktuell“ oder „Update: 3.7.5 → 3.7.6“. |
-| **Ausgewählte / Alle aktualisieren** | Mit Live-Status pro Zeile und Protokoll. Braucht ein Update Administratorrechte, erscheint ein normaler macOS-Passwortdialog. |
-| **Liste bearbeiten** | Einträge hinzufügen, deaktivieren, sortieren, löschen – oder einfach die Textdatei bearbeiten. Vorlagen für Homebrew-Apps, Kommandozeilen-Programme und den App Store (`mas`). |
-| **Programme zu Homebrew überführen** | Durchsucht `/Applications` und gleicht mit dem Homebrew-Katalog ab. Markiert, was **empfohlen** ist, was sich **selbst aktualisiert**, was ein **Installationspaket** ist und was aus dem **App Store** kommt. Laufende Programme werden erkannt und nicht angefasst. |
-| **Automatischer Lauf** | Wochentag und Uhrzeit in der Oberfläche einstellen. Läuft über `launchd`, also auch ohne offenes Fenster. Bei Erfolg eine Mitteilung, bei Fehlern ein Dialog. |
-| **Protokoll** | Alles landet in `~/Library/Logs/Updater.log` und ist in der Konsole-App lesbar. |
+| **Check for updates** | Shows “up to date” or “Update: 3.0.6 → 3.0.8” for every app. |
+| **Update selected / all** | Live status per line plus a log. If an update needs administrator rights, the normal macOS password dialog appears. |
+| **Edit the list** | Add, disable, reorder and delete entries – or simply edit the text file. Templates for Homebrew apps, command-line tools and the App Store (`mas`). |
+| **Move apps to Homebrew** | Scans `/Applications` and compares it with the Homebrew catalog. Marks what is **recommended**, what **updates itself**, what is an **installer package** and what comes from the **App Store**. Running apps are detected and left alone. |
+| **Automatic run** | Choose weekday and time in the window. Runs via `launchd`, even when the window is closed. A notification on success, a dialog on errors. |
+| **Languages** | English, Deutsch, Français. The installer picks your Mac’s language; you can switch at the top of the window. |
+| **Log** | Everything is written to `~/Library/Logs/Updater.log` and readable in the Console app. |
 
 ## Installation
 
-**Voraussetzungen:** macOS 11 oder neuer, [Homebrew](https://brew.sh).
+**Requirements:** macOS 11 or later, [Homebrew](https://brew.sh).
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/paulmakesit/mac-brew-updater/main/install.sh -o install.sh
 bash install.sh
 ```
 
-> 💡 Du kannst `install.sh` vorher in Ruhe ansehen – es ist eine einzige, kommentierte Textdatei.
+> 💡 Feel free to read `install.sh` first – it is a single, commented text file.
 
-Danach liegt **„Updater“** auf dem Schreibtisch und in `~/Applications`. Doppelklick, fertig.
+Afterwards **“Updater”** is on your desktop and in `~/Applications`. Double-click it and you’re done.
 
-Der Installer legt nur Dateien in deinem Benutzerordner an und braucht kein `sudo`. Ein erneuter Aufruf aktualisiert das Programm; deine Liste und dein Zeitplan bleiben erhalten.
+The installer only writes to your home folder and does not need `sudo`. Running it again updates the app; your list and schedule are kept.
 
-### Deinstallation
+To choose a language explicitly (`en`, `de` or `fr`):
+
+```bash
+bash install.sh --lang en
+```
+
+### Uninstall
 
 ```bash
 bash install.sh --uninstall
 ```
 
-Entfernt App, Hintergrunddienste und Skripte. Deine Liste (`~/Updater/updates.conf`) bleibt liegen, falls du sie später wieder brauchst.
+Removes the app, background services and scripts. Your list (`~/Updater/updates.conf`) stays in case you need it again.
 
-## So funktioniert es
+## How it works
 
 ```
-~/Updater/updates.conf       Deine Update-Liste:  Produkt | Was es macht | Befehl
-~/Updater/updater.sh         Arbeitet die Liste ab (auch für den wöchentlichen Lauf)
-~/Updater/adopt.sh           Übergibt vorhandene Apps an Homebrew (brew install --cask --adopt)
-~/Updater/askpass.sh         macOS-Passwortdialog, falls Homebrew sudo braucht
-~/Updater/gui/               Oberfläche: kleiner Python-Webserver + eine HTML-Datei
-~/Applications/Updater.app   Öffnet das Fenster
-~/Library/LaunchAgents/      de.local.updater (wöchentlich) und de.local.updater.gui (Oberfläche)
+~/Updater/updates.conf       your update list:  Product | What it does | Command
+~/Updater/updater.sh         works through the list (also for the weekly run)
+~/Updater/adopt.sh           hands existing apps over to Homebrew (brew install --cask --adopt)
+~/Updater/askpass.sh         macOS password dialog in case Homebrew needs sudo
+~/Updater/gui/               the window: a small Python web server + one HTML file
+~/Applications/Updater.app   opens the window
+~/Library/LaunchAgents/      de.local.updater (weekly) and de.local.updater.gui (window)
 ```
 
-Die Update-Liste ist eine einfache Textdatei:
+The update list is a plain text file:
 
 ```text
-Homebrew            | Paketlisten von Homebrew aktualisieren    | brew update
-Homebrew-Programme  | Alle Kommandozeilen-Programme             | brew upgrade --formula
+Homebrew            | Update Homebrew package lists             | brew update
+Homebrew tools      | All command-line tools                    | brew upgrade --formula
 iTerm2              | Terminal                                  | brew upgrade --cask iterm2
-# App Store         | App-Store-Apps (benötigt mas)             | mas upgrade
-Homebrew            | Alte Versionen und Downloads aufräumen    | brew cleanup
+# App Store         | App Store apps (requires mas)             | mas upgrade
+Homebrew            | Remove old versions and downloads         | brew cleanup
 ```
 
-Zeilen mit `#` sind deaktiviert. Jeder Befehl ist erlaubt – der Updater ist nicht auf Homebrew beschränkt.
+Lines starting with `#` are disabled. Any command is allowed – Updater is not limited to Homebrew.
 
-### Sicherheit
+## Privacy & security
 
-- Die Oberfläche ist **nur von deinem eigenen Mac** erreichbar (`127.0.0.1`), nicht aus dem Netzwerk.
-- Jede Anfrage braucht einen zufälligen Schlüssel, der nur in deinem Benutzerordner liegt (Dateirechte `600`). Fremde Webseiten können also keine Befehle auslösen.
-- Es werden keine Daten irgendwohin gesendet. Die einzigen Netzwerkzugriffe sind die von Homebrew selbst.
-- Passwörter gehen direkt vom macOS-Dialog an `sudo` und werden nirgends gespeichert.
+- **No data collection.** Updater has no telemetry, no analytics, no account and no server of its own. The only network traffic is what Homebrew itself does.
+- **Local only.** The window is served exclusively on your own Mac (`127.0.0.1`) and is not reachable from your network.
+- **Protected.** Every request needs a random key stored only in your home folder (file permissions `600`), so other websites cannot trigger commands.
+- **Passwords are never stored.** They go straight from the macOS dialog to `sudo`.
+- **Your data stays yours.** Your app list, settings and log live in `~/Updater` and `~/Library/Logs` – nowhere else.
 
-## Häufige Fragen
+## FAQ
 
-**Bleiben meine Einstellungen erhalten, wenn eine App an Homebrew übergeben wird?**
-Ja. Programme speichern ihre Daten in `~/Library`, nicht in der App selbst. Homebrew übernimmt nur die App (`--adopt`) oder ersetzt sie durch die neueste Version (`--force`). Ausnahme: `brew uninstall --zap` löscht auch Daten – das verwendet der Updater nie.
+**Are my settings kept when an app is moved to Homebrew?**
+Yes. Apps store their data in `~/Library`, not inside the app itself. Homebrew either just takes over the app (`--adopt`) or replaces it with the latest version (`--force`). Exception: `brew uninstall --zap` also deletes data – Updater never uses it.
 
-**Warum werden manche Apps nicht empfohlen?**
-Apps, die sich zuverlässig selbst aktualisieren (Browser, Chat-Apps), brauchen Homebrew nicht. Apps aus Installationspaketen (z. B. Office, VPN-Clients) greifen tief ins System ein; eine Neuinstallation bringt dort mehr Risiko als Nutzen. Du kannst sie trotzdem auswählen.
+**Why are some apps not recommended?**
+Apps that reliably update themselves (browsers, chat apps) don’t need Homebrew. Apps from installer packages (e.g. office suites, VPN clients) change system components; reinstalling them carries more risk than benefit. You can still select them.
 
-**Und App-Store-Apps?**
-Die aktualisiert der App Store (Einstellungen → Automatische Updates). Wer sie in die Liste aufnehmen möchte: `brew install mas` und den Eintrag `mas upgrade` aktivieren.
+**What about App Store apps?**
+The App Store updates them (Settings → Automatic Updates). To include them in the list: `brew install mas` and enable the `mas upgrade` entry.
 
-**Was passiert, wenn der Mac zur geplanten Zeit schläft?**
-`launchd` holt den Lauf nach dem Aufwachen nach. War der Mac ausgeschaltet, fällt der Lauf in dieser Woche aus.
+**What happens if my Mac is asleep at the scheduled time?**
+`launchd` runs the job after waking up. If the Mac was switched off, that week’s run is skipped.
 
-**Welcher Browser wird für das Fenster verwendet?**
-Ist Chrome oder Brave installiert, öffnet sich die Oberfläche dort als eigenes Fenster ohne Adressleiste, sonst im Standardbrowser.
+**Which browser is used for the window?**
+If Chrome or Brave is installed, the window opens there as a separate app window without an address bar; otherwise in your default browser.
 
-## Mitmachen
+## Contributing
 
-Ideen, Fehlerberichte und Pull Requests sind willkommen!
+Ideas, bug reports, translations and pull requests are welcome!
 
-Die Quelltexte liegen in [`src/`](src/). `install.sh` wird daraus erzeugt:
+The sources live in [`src/`](src/). `install.sh` is generated from them:
 
 ```bash
 bash build.sh
 ```
 
-Bitte `install.sh` nicht direkt bearbeiten, sondern die Dateien in `src/` und danach neu bauen.
+Please don’t edit `install.sh` directly – change the files in `src/` and rebuild.
+Translations live in `src/index.html` (window), `src/gui.py`, `src/updater.sh`, `src/askpass.sh` and `src/install-head.sh`.
 
-## Lizenz
+## License
 
-[MIT](LICENSE) – frei verwendbar, auch kommerziell.
+[MIT](LICENSE) – free to use, including commercially.
 
-Dieses Projekt steht in keiner Verbindung zu Homebrew oder Apple.
-
----
-
-## English
-
-**Updater** is a lightweight macOS GUI for keeping all your apps up to date with [Homebrew](https://brew.sh) – manually with one click, or automatically every week.
-
-- A transparent list of update commands (product, description, command) stored in a plain text file
-- Detects manually installed apps that are available as Homebrew casks and adopts them in one click (settings are kept)
-- Weekly schedule via `launchd`, configurable in the UI
-- Native macOS password dialog, notifications, light and dark mode
-- No dependencies beyond Bash and the system Python; the UI only listens on `127.0.0.1` and is protected by a random token
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/paulmakesit/mac-brew-updater/main/install.sh -o install.sh
-bash install.sh
-```
-
-The UI is currently in German. Translations are welcome!
+This project is not affiliated with Homebrew or Apple.

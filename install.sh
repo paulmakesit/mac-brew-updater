@@ -1,21 +1,23 @@
 #!/bin/bash
 # =============================================================================
-#  Updater für macOS – Installation (Version 2 mit grafischer Oberfläche)
+#  Updater for macOS – installer
+#  https://github.com/paulmakesit/mac-brew-updater
 #
-#  Installiert bzw. aktualisiert:
-#    ~/Updater/updates.conf          Deine Update-Liste (bleibt bei Neuinstallation erhalten)
-#    ~/Updater/updater.sh            Führt die Liste aus (auch für den wöchentlichen Lauf)
-#    ~/Updater/askpass.sh            Passwort-Dialog, falls ein Update Admin-Rechte braucht
-#    ~/Updater/adopt.sh              Übergibt vorhandene Programme an Homebrew
-#    ~/Updater/gui/                  Grafische Oberfläche
-#    ~/Applications/Updater.app      Startet die Oberfläche
-#    ~/Desktop/Updater               Verknüpfung auf dem Schreibtisch
-#    ~/Library/LaunchAgents/de.local.updater.plist      Wöchentlicher automatischer Lauf
-#    ~/Library/LaunchAgents/de.local.updater.gui.plist  Hintergrunddienst der Oberfläche
+#  Installs or updates (only inside your home folder, no sudo needed):
+#    ~/Updater/updates.conf          your update list (kept when reinstalling)
+#    ~/Updater/updater.sh            runs the list (also used by the weekly run)
+#    ~/Updater/askpass.sh            password dialog if an update needs admin rights
+#    ~/Updater/adopt.sh              hands existing apps over to Homebrew
+#    ~/Updater/gui/                  the app window (local web page + small Python server)
+#    ~/Applications/Updater.app      opens the window
+#    ~/Desktop/Updater               shortcut on the desktop
+#    ~/Library/LaunchAgents/de.local.updater.plist      weekly automatic run
+#    ~/Library/LaunchAgents/de.local.updater.gui.plist  background service for the window
 #
-#  Aufruf:
-#    bash install.sh              installieren / aktualisieren
-#    bash install.sh --uninstall  wieder entfernen (deine Liste bleibt erhalten)
+#  Usage:
+#    bash install.sh                 install / update
+#    bash install.sh --lang de|en|fr install with a specific language
+#    bash install.sh --uninstall     remove again (your list is kept)
 # =============================================================================
 set -e
 
@@ -27,12 +29,71 @@ PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 GUI_LABEL="de.local.updater.gui"
 GUI_PLIST="$HOME/Library/LaunchAgents/$GUI_LABEL.plist"
 
+# ---------------------------------------------------------------- language
+ACTION="install"; UPD_LANG=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --uninstall) ACTION="uninstall" ;;
+    --lang) UPD_LANG="$2"; shift ;;
+    --lang=*) UPD_LANG="${1#--lang=}" ;;
+  esac
+  shift
+done
+if [ -z "$UPD_LANG" ] && [ -f "$UPD_DIR/settings.json" ]; then   # keep the language chosen earlier
+  UPD_LANG="$(sed -n 's/.*"lang"[[:space:]]*:[[:space:]]*"\([a-z]*\)".*/\1/p' "$UPD_DIR/settings.json")"
+fi
+if [ -z "$UPD_LANG" ]; then                                      # otherwise: language of the Mac
+  UPD_LANG="$(defaults read -g AppleLanguages 2>/dev/null | sed -n '2s/[^a-zA-Z]*\([a-z][a-z]\).*/\1/p')"
+fi
+case "$UPD_LANG" in de|en|fr) ;; *) UPD_LANG=en ;; esac
+
+m() { # m <key> [arg] – installer messages
+  case "$UPD_LANG:$1" in
+    de:notmac)   echo "Dieses Skript ist für macOS gedacht." ;;
+    en:notmac)   echo "This script is meant for macOS." ;;
+    fr:notmac)   echo "Ce script est destiné à macOS." ;;
+    de:removed)  echo "Updater entfernt." ;;
+    en:removed)  echo "Updater removed." ;;
+    fr:removed)  echo "Updater supprimé." ;;
+    de:kept)     echo "Deine Liste liegt weiterhin unter $2 (bei Bedarf selbst löschen)." ;;
+    en:kept)     echo "Your list is still at $2 (delete it yourself if you like)." ;;
+    fr:kept)     echo "Votre liste reste dans $2 (supprimez-la vous-même si besoin)." ;;
+    de:nopy)     echo "Python 3 wurde nicht gefunden. Bitte zuerst ausführen:  xcode-select --install" ;;
+    en:nopy)     echo "Python 3 was not found. Please run first:  xcode-select --install" ;;
+    fr:nopy)     echo "Python 3 est introuvable. Veuillez d’abord exécuter :  xcode-select --install" ;;
+    de:newlist)  echo "Neue Update-Liste angelegt: $2" ;;
+    en:newlist)  echo "New update list created: $2" ;;
+    fr:newlist)  echo "Nouvelle liste de mises à jour créée : $2" ;;
+    de:tip)      echo "Tipp: Im Fenster unter „Programme zu Homebrew überführen“ deine Apps hinzufügen." ;;
+    en:tip)      echo "Tip: add your apps in the window under “Move apps to Homebrew”." ;;
+    fr:tip)      echo "Astuce : ajoutez vos applications dans la fenêtre sous « Transférer des applications vers Homebrew »." ;;
+    de:keeplist) echo "Deine Update-Liste bleibt erhalten: $2" ;;
+    en:keeplist) echo "Your update list is kept: $2" ;;
+    fr:keeplist) echo "Votre liste de mises à jour est conservée : $2" ;;
+    de:noicon)   echo "Hinweis: App-Symbol konnte nicht erzeugt werden (die App funktioniert trotzdem)." ;;
+    en:noicon)   echo "Note: the app icon could not be created (the app works anyway)." ;;
+    fr:noicon)   echo "Remarque : l’icône n’a pas pu être créée (l’application fonctionne quand même)." ;;
+    de:app)      echo "App installiert: $2" ;;
+    en:app)      echo "App installed: $2" ;;
+    fr:app)      echo "Application installée : $2" ;;
+    de:link)     echo "Verknüpfung auf dem Schreibtisch: Updater" ;;
+    en:link)     echo "Desktop shortcut: Updater" ;;
+    fr:link)     echo "Raccourci sur le bureau : Updater" ;;
+    de:service)  echo "Hintergrunddienst des Fensters gestartet." ;;
+    en:service)  echo "Background service for the window started." ;;
+    fr:service)  echo "Service d’arrière-plan de la fenêtre démarré." ;;
+    de:done)     echo "Fertig. Doppelklick auf „Updater“ auf dem Schreibtisch öffnet das Fenster." ;;
+    en:done)     echo "Done. Double-click “Updater” on your desktop to open the window." ;;
+    fr:done)     echo "Terminé. Double-cliquez sur « Updater » sur le bureau pour ouvrir la fenêtre." ;;
+  esac
+}
+
 if [ "$(uname -s)" != "Darwin" ]; then
-  echo "Dieses Skript ist für macOS gedacht." >&2
+  m notmac >&2
   exit 1
 fi
 
-# Laufende Oberfläche beenden (falls offen)
+# stop a running window service (if any)
 stop_gui() {
   launchctl bootout "gui/$(id -u)/$GUI_LABEL" 2>/dev/null || true
   if [ -f "$UPD_DIR/.gui" ]; then
@@ -43,67 +104,124 @@ stop_gui() {
   fi
 }
 
-# ---------------------------------------------------------------- Deinstallation
-if [ "${1:-}" = "--uninstall" ]; then
+# ---------------------------------------------------------------- uninstall
+if [ "$ACTION" = "uninstall" ]; then
   stop_gui
   launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
   rm -f  "$PLIST" "$GUI_PLIST" "$LINK" "$UPD_DIR/schedule.json" "$UPD_DIR/.gui-token"
+  rm -f  "$UPD_DIR/settings.json" "$UPD_DIR/last-run.json" "$UPD_DIR/ignore.json"
   rm -rf "$APP" "$UPD_DIR/gui"
   rm -f  "$UPD_DIR/updater.sh" "$UPD_DIR/askpass.sh" "$UPD_DIR/adopt.sh"
-  echo "Updater entfernt."
-  echo "Deine Liste liegt weiterhin unter $UPD_DIR/updates.conf (bei Bedarf selbst löschen)."
+  m removed
+  m kept "$UPD_DIR/updates.conf"
   exit 0
 fi
 
-# Python 3 finden (kommt mit den Command Line Tools, die Homebrew voraussetzt)
+# find Python 3 (comes with the Command Line Tools that Homebrew requires)
 PY=""
 for c in /usr/bin/python3 /opt/homebrew/bin/python3 /usr/local/bin/python3; do
   if [ -x "$c" ] && "$c" -c 'import http.server, plistlib' >/dev/null 2>&1; then PY="$c"; break; fi
 done
 if [ -z "$PY" ]; then
-  echo "Python 3 wurde nicht gefunden. Bitte zuerst ausführen:  xcode-select --install" >&2
+  m nopy >&2
   exit 1
 fi
 
 stop_gui
 mkdir -p "$UPD_DIR/gui" "$HOME/Applications" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
 
-# ------------------------------------------------------------------- Update-Liste
+# ---------------------------------------------------------------- update list
 if [ ! -f "$UPD_DIR/updates.conf" ]; then
-cat > "$UPD_DIR/updates.conf" <<'__CONF__'
-# =====================================================================
-#  Updater – deine Update-Liste (auch über die Oberfläche bearbeitbar)
-#  Format pro Zeile:   Produkt | Was es macht | Befehl
-#  Zeilen, die mit # beginnen, sind deaktiviert.
-# =====================================================================
-
-Homebrew            | Paketlisten von Homebrew aktualisieren    | brew update
-Homebrew-Programme  | Alle Kommandozeilen-Programme             | brew upgrade --formula
-Homebrew            | Alte Versionen und Downloads aufräumen    | brew cleanup
-__CONF__
-  echo "Neue Update-Liste angelegt: $UPD_DIR/updates.conf"
-  echo "Tipp: In der Oberfläche unter „Programme zu Homebrew überführen“ deine Apps hinzufügen."
+  case "$UPD_LANG" in
+    de) H1="Updater – deine Update-Liste (auch über das Fenster bearbeitbar)"
+        H2="Format pro Zeile:   Produkt | Was es macht | Befehl"
+        H3="Zeilen, die mit # beginnen, sind deaktiviert."
+        E1="Homebrew            | Paketlisten von Homebrew aktualisieren    | brew update"
+        E2="Homebrew-Programme  | Alle Kommandozeilen-Programme             | brew upgrade --formula"
+        E3="Homebrew            | Alte Versionen und Downloads aufräumen    | brew cleanup" ;;
+    fr) H1="Updater – votre liste de mises à jour (modifiable aussi dans la fenêtre)"
+        H2="Format par ligne :   Produit | Ce que ça fait | Commande"
+        H3="Les lignes commençant par # sont désactivées."
+        E1="Homebrew            | Mettre à jour les listes de Homebrew      | brew update"
+        E2="Outils Homebrew     | Tous les outils en ligne de commande      | brew upgrade --formula"
+        E3="Homebrew            | Supprimer anciennes versions et fichiers  | brew cleanup" ;;
+    *)  H1="Updater – your update list (can also be edited in the window)"
+        H2="Format per line:   Product | What it does | Command"
+        H3="Lines starting with # are disabled."
+        E1="Homebrew            | Update Homebrew package lists             | brew update"
+        E2="Homebrew tools      | All command-line tools                    | brew upgrade --formula"
+        E3="Homebrew            | Remove old versions and downloads         | brew cleanup" ;;
+  esac
+  printf '# %s\n#  %s\n#  %s\n#  %s\n# %s\n\n%s\n%s\n%s\n' \
+    "=====================================================================" "$H1" "$H2" "$H3" \
+    "=====================================================================" "$E1" "$E2" "$E3" > "$UPD_DIR/updates.conf"
+  m newlist "$UPD_DIR/updates.conf"
+  m tip
 else
-  echo "Deine Update-Liste bleibt erhalten: $UPD_DIR/updates.conf"
+  m keeplist "$UPD_DIR/updates.conf"
 fi
 
-# ------------------------------------------------------------- Programmdateien
+# ---------------------------------------------------------------- program files
 cat > "$UPD_DIR/updater.sh" <<'__UPDATER_SH__'
 #!/bin/bash
-# Updater – führt die Befehle aus ~/Updater/updates.conf aus.
-#   updater.sh              Auswahl-Dialog (wie Updater.app)
-#   updater.sh --all        alle Einträge ausführen (wöchentlicher Lauf)
-#   updater.sh --list       Einträge im Terminal anzeigen
-#   updater.sh --run 1,3    nur die Einträge 1 und 3 ausführen
+# Updater – runs the commands from ~/Updater/updates.conf
+#   updater.sh --all        run all active entries (weekly run)
+#   updater.sh --list       show the entries in Terminal
+#   updater.sh --run 1,3    run only entries 1 and 3
 
 export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-export SUDO_ASKPASS="$HOME/Updater/askpass.sh"   # Homebrew nutzt dann "sudo -A" mit Passwort-Dialog
+export SUDO_ASKPASS="$HOME/Updater/askpass.sh"   # Homebrew then uses "sudo -A" with a password dialog
 export HOMEBREW_NO_ENV_HINTS=1
 
 UPD_DIR="$HOME/Updater"
 CONF="$UPD_DIR/updates.conf"
 LOG="$HOME/Library/Logs/Updater.log"
 LOCK="$UPD_DIR/.lock"
+LASTRUN="$UPD_DIR/last-run.json"
+
+# ---------------------------------------------------------------- language
+UPD_LANG="$(sed -n 's/.*"lang"[[:space:]]*:[[:space:]]*"\([a-z]*\)".*/\1/p' "$UPD_DIR/settings.json" 2>/dev/null)"
+case "$UPD_LANG" in de|en|fr) ;; *) UPD_LANG=en ;; esac
+
+t() { # t <key> [args…] – translated text
+  local k="$1"; shift
+  case "$UPD_LANG:$k" in
+    de:noconf) printf 'Update-Liste fehlt: %s' "$1" ;;
+    en:noconf) printf 'Update list missing: %s' "$1" ;;
+    fr:noconf) printf 'Liste de mises à jour introuvable : %s' "$1" ;;
+    de:error)  printf 'Fehler' ;;           en:error)  printf 'Error' ;;              fr:error)  printf 'Erreur' ;;
+    de:busy)   printf 'Es läuft gerade schon ein Update-Vorgang.' ;;
+    en:busy)   printf 'An update is already running.' ;;
+    fr:busy)   printf 'Une mise à jour est déjà en cours.' ;;
+    de:busyt)  printf 'Läuft bereits' ;;    en:busyt)  printf 'Already running' ;;    fr:busyt)  printf 'Déjà en cours' ;;
+    de:runs)   printf 'Läuft: %s' "$1" ;;   en:runs)   printf 'Running: %s' "$1" ;;   fr:runs)   printf 'En cours : %s' "$1" ;;
+    de:done)   printf 'fertig' ;;           en:done)   printf 'done' ;;               fr:done)   printf 'terminé' ;;
+    de:code)   printf 'Fehlercode %s' "$1" ;;
+    en:code)   printf 'error code %s' "$1" ;;
+    fr:code)   printf 'code d’erreur %s' "$1" ;;
+    de:weekly) printf 'wöchentlich' ;;      en:weekly) printf 'weekly' ;;             fr:weekly) printf 'hebdomadaire' ;;
+    de:manual) printf 'manuell' ;;          en:manual) printf 'manual' ;;             fr:manual) printf 'manuel' ;;
+    de:allok)  printf 'Alle %s Updates erfolgreich ausgeführt.' "$1" ;;
+    en:allok)  printf 'All %s updates completed successfully.' "$1" ;;
+    fr:allok)  printf 'Les %s mises à jour ont réussi.' "$1" ;;
+    de:somefail) printf '%s erfolgreich, %s fehlgeschlagen:%s' "$1" "$2" "$3" ;;
+    en:somefail) printf '%s succeeded, %s failed:%s' "$1" "$2" "$3" ;;
+    fr:somefail) printf '%s réussies, %s en échec :%s' "$1" "$2" "$3" ;;
+    de:weeklyt) printf 'Wöchentliche Updates' ;;
+    en:weeklyt) printf 'Weekly updates' ;;
+    fr:weeklyt) printf 'Mises à jour hebdomadaires' ;;
+    de:showlog) printf 'Protokoll anzeigen' ;;
+    en:showlog) printf 'Show log' ;;
+    fr:showlog) printf 'Afficher le journal' ;;
+    de:hdr)    printf '%-4s %-22s %-48s %s' "Nr." "Produkt" "Was es macht" "Befehl" ;;
+    en:hdr)    printf '%-4s %-22s %-48s %s' "No." "Product" "What it does" "Command" ;;
+    fr:hdr)    printf '%-4s %-22s %-48s %s' "N°" "Produit" "Ce que ça fait" "Commande" ;;
+    de:logfile) printf 'Protokoll: %s' "$1" ;;
+    en:logfile) printf 'Log: %s' "$1" ;;
+    fr:logfile) printf 'Journal : %s' "$1" ;;
+    *) printf '%s' "$k" ;;
+  esac
+}
 
 PRODUCTS=(); DESCS=(); CMDS=()
 
@@ -111,7 +229,7 @@ trim() { local s="$1"; s="${s#"${s%%[![:space:]]*}"}"; s="${s%"${s##*[![:space:]
 log()  { printf '%s  %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$LOG"; }
 osa()  { osascript "$@" 2>/dev/null; }
 notify() {
-  [ -n "$UPDATER_FROM_GUI" ] && return 0     # Oberfläche zeigt den Fortschritt selbst
+  [ -n "$UPDATER_FROM_GUI" ] && return 0     # the app window shows progress itself
   osa -e 'on run argv' \
       -e 'display notification (item 2 of argv) with title "Updater" subtitle (item 1 of argv)' \
       -e 'end run' "$1" "$2" >/dev/null
@@ -120,27 +238,27 @@ show_log() { open -a Console "$LOG" 2>/dev/null || open -e "$LOG"; }
 
 load_conf() {
   if [ ! -f "$CONF" ]; then
-    echo "Update-Liste fehlt: $CONF" >&2
-    notify "Fehler" "Update-Liste fehlt: $CONF"
+    t noconf "$CONF" >&2; echo >&2
+    notify "$(t error)" "$(t noconf "$CONF")"
     exit 1
   fi
   local line p d c
   while IFS= read -r line || [ -n "$line" ]; do
     line="$(trim "$line")"
     case "$line" in ''|\#*) continue ;; esac
-    IFS='|' read -r p d c <<< "$line"      # alles nach dem 2. | ist der Befehl
+    IFS='|' read -r p d c <<< "$line"      # everything after the 2nd | is the command
     c="$(trim "$c")"
     [ -z "$c" ] && continue
     PRODUCTS+=("$(trim "$p")"); DESCS+=("$(trim "$d")"); CMDS+=("$c")
   done < "$CONF"
 }
 
-# Führt die Einträge mit den übergebenen Indizes (ab 0) aus.
+# Runs the entries with the given indices (starting at 0).
 run_entries() {
-  # Hängengebliebene Sperre (älter als 6 Std.) entfernen
+  # remove a stale lock (older than 6 hours)
   [ -d "$LOCK" ] && find "$LOCK" -maxdepth 0 -mmin +360 -exec rmdir {} \; 2>/dev/null
   if ! mkdir "$LOCK" 2>/dev/null; then
-    notify "Läuft bereits" "Es läuft gerade schon ein Update-Vorgang."
+    notify "$(t busyt)" "$(t busy)"
     return 2
   fi
   trap 'rmdir "$LOCK" 2>/dev/null' EXIT
@@ -151,112 +269,86 @@ run_entries() {
   for i in "$@"; do
     log "--- ${PRODUCTS[$i]}: ${DESCS[$i]}"
     log "\$ ${CMDS[$i]}"
-    notify "${PRODUCTS[$i]}" "Läuft: ${DESCS[$i]}"
+    notify "${PRODUCTS[$i]}" "$(t runs "${DESCS[$i]}")"
     echo "▶ ${PRODUCTS[$i]} – ${DESCS[$i]}"
     UPDATER_CURRENT="${PRODUCTS[$i]}" /bin/bash -o pipefail -c "${CMDS[$i]}" </dev/null >>"$LOG" 2>&1
     rc=$?
     if [ $rc -eq 0 ]; then
-      OK=$((OK+1)); log "OK"; echo "  ✓ fertig"
+      OK=$((OK+1)); log "OK"; echo "  ✓ $(t done)"
     else
-      FAIL=$((FAIL+1)); log "FEHLER (Code $rc)"; echo "  ✗ Fehler (Code $rc)"
+      FAIL=$((FAIL+1)); log "$(t error) ($rc)"; echo "  ✗ $(t error) ($rc)"
       FAILED="$FAILED
-• ${PRODUCTS[$i]} (Fehlercode $rc)"
+• ${PRODUCTS[$i]} ($(t code $rc))"
     fi
   done
-  log "===== Ende: $OK erfolgreich, $FAIL fehlgeschlagen ====="
+  log "===== End: OK=$OK, FAILED=$FAIL ====="
+  printf '{"time": "%s", "ok": %d, "fail": %d}\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$OK" "$FAIL" > "$LASTRUN"
   return 0
 }
 
 summary_text() {
-  if [ "$FAIL" -eq 0 ]; then
-    printf 'Alle %s Updates erfolgreich ausgeführt.' "$OK"
-  else
-    printf '%s erfolgreich, %s fehlgeschlagen:%s' "$OK" "$FAIL" "$FAILED"
-  fi
+  if [ "$FAIL" -eq 0 ]; then t allok "$OK"; else t somefail "$OK" "$FAIL" "$FAILED"; fi
 }
 
-# Ergebnis-Dialog mit Knopf zum Protokoll
+# result dialog with a button to open the log
 summary_dialog() {
   local btn
   btn=$(osa -e 'on run argv' -e 'activate' \
-    -e 'button returned of (display dialog (item 1 of argv) with title "Updater" buttons {"Protokoll anzeigen", "OK"} default button "OK")' \
-    -e 'end run' "$(summary_text)")
-  [ "$btn" = "Protokoll anzeigen" ] && show_log
+    -e 'button returned of (display dialog (item 1 of argv) with title "Updater" buttons {(item 2 of argv), "OK"} default button "OK")' \
+    -e 'end run' "$(summary_text)" "$(t showlog)")
+  [ "$btn" = "$(t showlog)" ] && show_log
 }
 
 all_indices() { local i; IDX=(); for i in "${!CMDS[@]}"; do IDX+=("$i"); done; }
 
-gui() {
-  load_conf
-  local action items i sel n
-  action=$(osa -e 'activate' -e 'button returned of (display dialog "Updates aus deiner Liste auswählen und ausführen – oder die Liste bearbeiten." with title "Updater" buttons {"Beenden", "Liste bearbeiten", "Updates auswählen …"} default button 3 cancel button 1)')
-  case "$action" in
-    "Liste bearbeiten") open -e "$CONF"; exit 0 ;;
-    "Updates auswählen …") ;;
-    *) exit 0 ;;
-  esac
-
-  if [ ${#CMDS[@]} -eq 0 ]; then
-    osa -e 'display dialog "Die Update-Liste ist leer." with title "Updater" buttons {"OK"}' >/dev/null
-    exit 0
-  fi
-
-  items=()
-  for i in "${!CMDS[@]}"; do
-    items+=("$((i+1)). ${PRODUCTS[$i]}  –  ${DESCS[$i]}     [ ${CMDS[$i]} ]")
-  done
-  sel=$(osa -e 'on run argv' -e 'activate' \
-    -e 'set r to choose from list argv with title "Updater" with prompt "Welche Updates sollen ausgeführt werden?  (⌘-Klick: mehrere auswählen)" default items argv OK button name "Ausführen" cancel button name "Abbrechen" with multiple selections allowed' \
-    -e 'if r is false then return ""' \
-    -e 'set out to ""' \
-    -e 'repeat with c in r' -e 'set out to out & (word 1 of (c as text)) & linefeed' -e 'end repeat' \
-    -e 'return out' -e 'end run' "${items[@]}")
-  [ -z "$sel" ] && exit 0
-
-  IDX=()
-  for n in $sel; do IDX+=("$((n-1))"); done
-  RUN_MODE="manuell"
-  run_entries "${IDX[@]}" || exit 0
-  summary_dialog
-}
-
 case "${1:-}" in
   --all)
-    load_conf; all_indices; RUN_MODE="wöchentlich"
+    load_conf; all_indices; RUN_MODE="$(t weekly)"
     run_entries "${IDX[@]}" || exit 0
-    if [ "$FAIL" -eq 0 ]; then notify "Wöchentliche Updates" "$(summary_text)"; else summary_dialog; fi
+    if [ "$FAIL" -eq 0 ]; then notify "$(t weeklyt)" "$(summary_text)"; else summary_dialog; fi
     ;;
   --list)
     load_conf
-    printf '%-4s %-22s %-48s %s\n' "Nr." "Produkt" "Was es macht" "Befehl"
+    t hdr; echo
     for i in "${!CMDS[@]}"; do
       printf '%-4s %-22s %-48s %s\n' "$((i+1))" "${PRODUCTS[$i]}" "${DESCS[$i]}" "${CMDS[$i]}"
     done
     ;;
   --run)
-    load_conf; IDX=(); RUN_MODE="manuell"
+    load_conf; IDX=(); RUN_MODE="$(t manual)"
     for n in $(echo "$2" | tr ',' ' '); do IDX+=("$((n-1))"); done
     run_entries "${IDX[@]}" || exit 1
-    echo; summary_text; echo; echo "Protokoll: $LOG"
+    echo; summary_text; echo; t logfile "$LOG"; echo
     ;;
-  ""|--gui) gui ;;
-  *) sed -n '2,6p' "$0"; exit 1 ;;
+  *) sed -n '2,5p' "$0"; exit 1 ;;
 esac
 __UPDATER_SH__
 cat > "$UPD_DIR/askpass.sh" <<'__ASKPASS_SH__'
 #!/bin/bash
-# Wird von sudo aufgerufen, wenn ein Update Administratorrechte braucht.
-osascript -e 'on run argv' -e 'activate' \
-  -e 'text returned of (display dialog (item 1 of argv) with title "Updater" default answer "" with hidden answer with icon caution buttons {"Abbrechen", "OK"} default button "OK" cancel button "Abbrechen")' \
-  -e 'end run' "„${UPDATER_CURRENT:-Update}“ braucht Administratorrechte.
+# Called by sudo when an update needs administrator rights.
+L="$(sed -n 's/.*"lang"[[:space:]]*:[[:space:]]*"\([a-z]*\)".*/\1/p' "$HOME/Updater/settings.json" 2>/dev/null)"
+APP="${UPDATER_CURRENT:-Update}"
+case "$L" in
+  de) MSG="„$APP“ braucht Administratorrechte.
 
-Bitte gib dein Mac-Passwort ein:"
+Bitte gib dein Mac-Passwort ein:"; OK="OK"; CANCEL="Abbrechen" ;;
+  fr) MSG="« $APP » a besoin des droits d’administrateur.
+
+Veuillez saisir le mot de passe de votre Mac :"; OK="OK"; CANCEL="Annuler" ;;
+  *)  MSG="“$APP” needs administrator rights.
+
+Please enter your Mac password:"; OK="OK"; CANCEL="Cancel" ;;
+esac
+osascript -e 'on run argv' -e 'activate' \
+  -e 'text returned of (display dialog (item 1 of argv) with title "Updater" default answer "" with hidden answer with icon caution buttons {(item 3 of argv), (item 2 of argv)} default button (item 2 of argv) cancel button (item 3 of argv))' \
+  -e 'end run' "$MSG" "$OK" "$CANCEL"
 __ASKPASS_SH__
 cat > "$UPD_DIR/adopt.sh" <<'__ADOPT_SH__'
 #!/bin/bash
-# Übergibt installierte Apps an Homebrew (wird von der Oberfläche aufgerufen).
-#   adopt.sh "<cask>:<force 0|1>:<App-Name.app>" …
-# Ausgabe pro App:  ▶ <cask>   und danach   ✓ <cask> <Text>   oder   ✗ <cask> <Text>
+# Hands installed apps over to Homebrew (called by the Updater window).
+#   adopt.sh "<cask>:<force 0|1>:<App name.app>" …
+# Output per app:  ▶ <cask>   then   ✓ <cask> <CODE>   or   ✗ <cask> <CODE>
+# Codes (translated by the window): ADOPTED ALREADY FORCED RUNNING FORCEFAIL DIFFERS
 
 export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 export SUDO_ASKPASS="$HOME/Updater/askpass.sh"
@@ -264,51 +356,52 @@ export HOMEBREW_NO_ENV_HINTS=1 HOMEBREW_NO_AUTO_UPDATE=1
 LOG="$HOME/Library/Logs/Updater.log"
 log() { printf '%s  %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$LOG"; }
 
-is_running() { # läuft die App gerade?
+is_running() { # is the app running right now?
   [ -n "$1" ] || return 1
   local procs; procs="$(ps -axo command=)"
   case "$procs" in *"/$1/Contents/MacOS/"*) return 0 ;; *) return 1 ;; esac
 }
 
-log "===== Übernahme nach Homebrew ====="
+log "===== Homebrew adoption ====="
 for spec in "$@"; do
   token="${spec%%:*}"; rest="${spec#*:}"; force="${rest%%:*}"; app="${rest#*:}"
   echo "▶ $token"
   log "--- $token ($app)"
   if brew list --cask "$token" >/dev/null 2>&1; then
-    echo "✓ $token war bereits übernommen"; log "bereits übernommen"; continue
+    echo "✓ $token ALREADY"; log "already managed by Homebrew"; continue
   fi
   if is_running "$app"; then
-    echo "✗ $token läuft gerade – bitte ${app%.app} beenden und erneut versuchen"; log "läuft – übersprungen"; continue
+    echo "✗ $token RUNNING"; log "app is running – skipped"; continue
   fi
   if UPDATER_CURRENT="${app%.app}" brew install --cask --adopt "$token" </dev/null >>"$LOG" 2>&1; then
-    echo "✓ $token übernommen"; log "OK (adopt)"; continue
+    echo "✓ $token ADOPTED"; log "OK (adopt)"; continue
   fi
   if [ "$force" = "1" ]; then
     if UPDATER_CURRENT="${app%.app}" brew install --cask --force "$token" </dev/null >>"$LOG" 2>&1; then
-      echo "✓ $token neueste Version installiert"; log "OK (force)"
+      echo "✓ $token FORCED"; log "OK (force)"
     else
-      echo "✗ $token Installation fehlgeschlagen – Details im Protokoll"; log "FEHLER (force)"
+      echo "✗ $token FORCEFAIL"; log "ERROR (force)"
     fi
   else
-    echo "✗ $token installierte Version weicht ab – mit „neueste Version installieren“ erneut versuchen"; log "FEHLER (adopt)"
+    echo "✗ $token DIFFERS"; log "ERROR (adopt: version differs)"
   fi
 done
-log "===== Übernahme beendet ====="
+log "===== Homebrew adoption finished ====="
 __ADOPT_SH__
 cat > "$UPD_DIR/gui/gui.py" <<'__GUI_PY__'
 #!/usr/bin/env python3
-"""Updater – grafische Oberfläche.
+"""Updater – app window backend.
 
-Kleiner lokaler Webserver, nur unter 127.0.0.1 erreichbar und durch ein
-zufälliges Token geschützt. Läuft als LaunchAgent (de.local.updater.gui)
-dauerhaft im Hintergrund; Updater.app öffnet nur das Fenster dazu.
+Small local web server, reachable only on 127.0.0.1 and protected by a
+random token. Runs permanently as a LaunchAgent (de.local.updater.gui);
+Updater.app only opens the window.
 """
 import atexit
 import datetime
 import json
 import os
 import plistlib
+import re
 import secrets
 import shutil
 import subprocess
@@ -324,6 +417,8 @@ CONF = os.path.join(UPD, "updates.conf")
 RUNNER = os.path.join(UPD, "updater.sh")
 ADOPTER = os.path.join(UPD, "adopt.sh")
 IGNOREFILE = os.path.join(UPD, "ignore.json")
+SETTINGS = os.path.join(UPD, "settings.json")
+LASTRUN = os.path.join(UPD, "last-run.json")
 HTML = os.path.join(UPD, "gui", "index.html")
 STATEFILE = os.path.join(UPD, ".gui")
 SCHED = os.path.join(UPD, "schedule.json")
@@ -340,7 +435,7 @@ os.environ["HOMEBREW_NO_ENV_HINTS"] = "1"
 
 
 def load_token():
-    """Token bleibt über Neustarts gleich, damit offene Fenster weiter funktionieren."""
+    """The token survives restarts so that open windows keep working."""
     try:
         with open(TOKENFILE) as f:
             t = f.read().strip()
@@ -358,12 +453,77 @@ def load_token():
 
 TOKEN = load_token()
 PORT = BASE_PORT
-DAYS = ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"]
-MONTHS = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August",
-          "September", "Oktober", "November", "Dezember"]
+LANGS = ("de", "en", "fr")
+MSG = {
+    "busy": {"de": "Es läuft bereits ein Vorgang.", "en": "Another task is already running.",
+             "fr": "Une autre opération est déjà en cours."},
+    "nosel": {"de": "Keine aktiven Einträge ausgewählt.", "en": "No active entries selected.",
+              "fr": "Aucune entrée active sélectionnée."},
+    "noapps": {"de": "Keine Programme ausgewählt.", "en": "No apps selected.", "fr": "Aucune application sélectionnée."},
+    "locked": {"de": "Während eines Vorgangs kann die Liste nicht geändert werden.",
+               "en": "The list can’t be changed while a task is running.",
+               "fr": "La liste ne peut pas être modifiée pendant une opération."},
+    "sched": {"de": "Zeitplan konnte nicht aktiviert werden: ", "en": "Could not activate the schedule: ",
+              "fr": "Impossible d’activer la planification : "},
+    "nobrew": {"de": "brew outdated lieferte keine Daten", "en": "brew outdated returned no data",
+               "fr": "brew outdated n’a renvoyé aucune donnée"},
+    "nocat": {"de": "Homebrew-Katalog nicht gefunden. Bitte im Terminal einmal „brew update“ ausführen.",
+              "en": "Homebrew catalog not found. Please run “brew update” once in Terminal.",
+              "fr": "Catalogue Homebrew introuvable. Veuillez exécuter « brew update » une fois dans le Terminal."},
+    "baddata": {"de": "Ungültige Daten", "en": "Invalid data", "fr": "Données invalides"},
+    "open": {"de": "Bitte den Updater über das Symbol auf dem Schreibtisch öffnen.",
+             "en": "Please open Updater using the icon on your desktop.",
+             "fr": "Veuillez ouvrir Updater avec l’icône sur votre bureau."},
+    "header": {"de": ["Updater – deine Update-Liste (auch über die Oberfläche bearbeitbar)",
+                      "Format pro Zeile:   Produkt | Was es macht | Befehl",
+                      "Zeilen, die mit # beginnen, sind deaktiviert."],
+               "en": ["Updater – your update list (can also be edited in the app)",
+                      "Format per line:   Product | What it does | Command",
+                      "Lines starting with # are disabled."],
+               "fr": ["Updater – votre liste de mises à jour (modifiable aussi dans l’application)",
+                      "Format par ligne :   Produit | Ce que ça fait | Commande",
+                      "Les lignes commençant par # sont désactivées."]},
+    "next": {"de": "Nächster automatischer Lauf: {}", "en": "Next automatic run: {}",
+             "fr": "Prochaine exécution automatique : {}"},
+    "off": {"de": "Automatischer Lauf ist ausgeschaltet.", "en": "Automatic run is turned off.",
+            "fr": "L’exécution automatique est désactivée."},
+}
 
 
-# --------------------------------------------------------------- Update-Liste
+def get_lang():
+    try:
+        with open(SETTINGS) as f:
+            lang = json.load(f).get("lang")
+        if lang in LANGS:
+            return lang
+    except Exception:
+        pass
+    return "en"
+
+
+def set_lang(lang):
+    if lang not in LANGS:
+        raise ValueError(lang)
+    data = {}
+    try:
+        with open(SETTINGS) as f:
+            data = json.load(f)
+    except Exception:
+        pass
+    data["lang"] = lang
+    with open(SETTINGS, "w") as f:
+        json.dump(data, f)
+
+
+def M(key):
+    return MSG[key].get(get_lang(), MSG[key]["en"])
+
+
+class UserError(RuntimeError):
+    pass
+
+
+# ---------------------------------------------------------------- update list
 def load_entries():
     entries = []
     if not os.path.exists(CONF):
@@ -381,7 +541,7 @@ def load_entries():
             p, d, c = (x.strip() for x in parts)
             if not p or not c:
                 continue
-            if disabled and ("Format" in p or ":" in p or p.startswith("-")):
+            if disabled and (p.startswith("Format") or ":" in p or p.startswith("-")):
                 continue
             entries.append({"product": p, "desc": d, "cmd": c, "enabled": not disabled})
     return entries
@@ -393,14 +553,7 @@ def _clean(s, allow_pipe=False):
 
 
 def save_entries(entries):
-    lines = [
-        "# =====================================================================",
-        "#  Updater – deine Update-Liste (auch über die Oberfläche bearbeitbar)",
-        "#  Format pro Zeile:   Produkt | Was es macht | Befehl",
-        "#  Zeilen, die mit # beginnen, sind deaktiviert.",
-        "# =====================================================================",
-        "",
-    ]
+    lines = ["# " + "=" * 69] + ["#  " + h for h in M("header")] + ["# " + "=" * 69, ""]
     for e in entries:
         p, d, c = _clean(e.get("product", "")), _clean(e.get("desc", "")), _clean(e.get("cmd", ""), True)
         if not p or not c:
@@ -415,7 +568,7 @@ def save_entries(entries):
     os.replace(tmp, CONF)
 
 
-# ------------------------------------------------------------------ Zeitplan
+# ------------------------------------------------------------------- schedule
 def load_schedule():
     if os.path.exists(SCHED):
         try:
@@ -436,18 +589,17 @@ def load_schedule():
     return s
 
 
-def next_run_text(s):
+def next_run(s):
+    """Next run as "YYYY-MM-DD HH:MM" (local time) or None."""
     if not s["enabled"]:
-        return "Automatischer Lauf ist ausgeschaltet."
+        return None
     now = datetime.datetime.now()
     py_wd = (s["weekday"] + 6) % 7  # launchd: 0 = So, 1 = Mo … / Python: 0 = Mo
     for d in range(0, 8):
         cand = (now + datetime.timedelta(days=d)).replace(hour=s["hour"], minute=s["minute"], second=0, microsecond=0)
         if cand.weekday() == py_wd and cand > now:
-            when = "heute" if d == 0 else "morgen" if d == 1 else \
-                f"{DAYS[(cand.weekday() + 1) % 7]}, {cand.day}. {MONTHS[cand.month - 1]}"
-            return f"Nächster automatischer Lauf: {when} um {cand:%H:%M} Uhr"
-    return ""
+            return cand.strftime("%Y-%m-%d %H:%M")
+    return None
 
 
 def launchctl(*args):
@@ -472,7 +624,7 @@ def apply_schedule(s):
                 "StandardErrorPath": LAUNCHD_LOG,
             }, f)
         err = ""
-        for _ in range(8):  # bootout arbeitet asynchron – kurz wiederholen
+        for _ in range(8):  # bootout is asynchronous – retry briefly
             r = launchctl("bootstrap", domain, PLIST)
             if r.returncode == 0:
                 err = ""
@@ -480,7 +632,7 @@ def apply_schedule(s):
             err = (r.stderr or r.stdout).strip()
             time.sleep(0.5)
         if err:
-            raise RuntimeError("Zeitplan konnte nicht aktiviert werden: " + err)
+            raise UserError(M("sched") + err)
     elif os.path.exists(PLIST):
         os.remove(PLIST)
     with open(SCHED, "w") as f:
@@ -488,7 +640,7 @@ def apply_schedule(s):
     return s
 
 
-# ------------------------------------------------------------- Update-Lauf
+# ----------------------------------------------------------------- update run
 RUN = {"running": False, "ids": [], "status": {}, "lines": [], "rc": None,
        "started": None, "finished": None, "log_offset": 0, "message": ""}
 RUN_LOCK = threading.Lock()
@@ -497,7 +649,7 @@ RUN_LOCK = threading.Lock()
 def start_run(ids):
     with RUN_LOCK:
         if RUN["running"] or ADOPT["running"]:
-            raise RuntimeError("Es läuft bereits ein Vorgang.")
+            raise UserError(M("busy"))
         entries = load_entries()
         pos, mapping = 0, {}
         for i, e in enumerate(entries):
@@ -506,12 +658,12 @@ def start_run(ids):
                 mapping[i] = pos
         ids = [i for i in ids if i in mapping]
         if not ids:
-            raise RuntimeError("Keine aktiven Einträge ausgewählt.")
+            raise UserError(M("nosel"))
         try:
             offset = os.path.getsize(LOG)
         except OSError:
             offset = 0
-        RUN.update(running=True, ids=ids, status={str(i): "wartet" for i in ids}, lines=[], rc=None,
+        RUN.update(running=True, ids=ids, status={str(i): "waiting" for i in ids}, lines=[], rc=None,
                    started=time.time(), finished=None, log_offset=offset, message="")
         proc = subprocess.Popen(["/bin/bash", RUNNER, "--run", ",".join(str(mapping[i]) for i in ids)],
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
@@ -527,16 +679,16 @@ def _follow(proc, ids):
         if line.startswith("▶"):
             k += 1
             if k < len(ids):
-                RUN["status"][str(ids[k])] = "läuft"
+                RUN["status"][str(ids[k])] = "running"
         elif line.strip().startswith("✓") and 0 <= k < len(ids):
             RUN["status"][str(ids[k])] = "ok"
         elif line.strip().startswith("✗") and 0 <= k < len(ids):
-            RUN["status"][str(ids[k])] = "fehler"
+            RUN["status"][str(ids[k])] = "error"
     rc = proc.wait()
     if k < 0 and rc != 0:
-        RUN["message"] = "Es läuft gerade schon ein Update (z. B. der automatische Lauf). Bitte später erneut versuchen."
+        RUN["message"] = "busy"
         for i in ids:
-            RUN["status"][str(i)] = "übersprungen"
+            RUN["status"][str(i)] = "skipped"
     RUN.update(running=False, rc=rc, finished=time.time())
 
 
@@ -553,21 +705,28 @@ def read_log(offset=None, tail=60000):
 
 
 def last_run():
-    text = read_log(tail=20000)
-    for line in reversed(text.splitlines()):
-        if "===== Ende:" in line:
-            ts, _, rest = line.partition("  ")
-            return {"time": ts.strip(), "result": rest.replace("=====", "").replace("Ende:", "").strip()}
+    """Result of the last run: {"time": "YYYY-MM-DD HH:MM:SS", "ok": n, "fail": n}."""
+    try:
+        with open(LASTRUN) as f:
+            d = json.load(f)
+        return {"time": d["time"], "ok": int(d["ok"]), "fail": int(d["fail"])}
+    except Exception:
+        pass
+    # older versions: read the result from the log
+    for line in reversed(read_log(tail=20000).splitlines()):
+        m = re.match(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\s+===== \w+: (\d+) \D+, (\d+) \D+=====", line)
+        if m:
+            return {"time": m.group(1), "ok": int(m.group(2)), "fail": int(m.group(3))}
     return None
 
 
-# --------------------------------------------------------- Veraltete Pakete
+# ----------------------------------------------------------- outdated packages
 def outdated():
     r = subprocess.run(["brew", "outdated", "--json=v2"], capture_output=True, text=True, timeout=300)
     try:
         data = json.loads(r.stdout or "{}")
     except ValueError:
-        raise RuntimeError((r.stderr or "brew outdated lieferte keine Daten").strip())
+        raise UserError((r.stderr or M("nobrew")).strip())
 
     def ver(v):
         return ", ".join(v) if isinstance(v, list) else str(v or "")
@@ -576,11 +735,11 @@ def outdated():
                      for f in data.get("formulae", [])},
         "casks": {c["name"]: {"installed": ver(c.get("installed_versions")), "current": ver(c.get("current_version"))}
                   for c in data.get("casks", [])},
-        "checked": datetime.datetime.now().strftime("%H:%M"),
+        "checked": int(time.time()),
     }
 
 
-# ------------------------------------------------- Übernahme nach Homebrew
+# --------------------------------------------------- adoption into Homebrew
 ADOPT = {"running": False, "keys": [], "status": {}, "msg": {}, "lines": [], "log_offset": 0,
          "started": None, "meta": {}, "added": []}
 
@@ -599,13 +758,13 @@ def save_ignore(tokens):
 
 
 def _cask_db():
-    """Alle Casks aus dem lokalen Homebrew-API-Cache (wird von "brew update" aktuell gehalten)."""
+    """All casks from the local Homebrew API cache (kept current by "brew update")."""
     cache = subprocess.run(["brew", "--cache"], capture_output=True, text=True).stdout.strip()
     path = os.path.join(cache, "api", "cask.jws.json")
     if not os.path.exists(path):
         subprocess.run(["brew", "update"], capture_output=True, text=True, timeout=600)
     if not os.path.exists(path):
-        raise RuntimeError("Homebrew-Katalog nicht gefunden. Bitte im Terminal einmal „brew update“ ausführen.")
+        raise UserError(M("nocat"))
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
     payload = data.get("payload", data) if isinstance(data, dict) else data
@@ -613,7 +772,7 @@ def _cask_db():
 
 
 def _app_names(cask):
-    """Namen der .app-Bundles, die ein Cask in /Applications ablegt."""
+    """Names of the .app bundles a cask puts into /Applications."""
     names, pkg = [], False
     for art in cask.get("artifacts", []) or []:
         if not isinstance(art, dict):
@@ -671,7 +830,7 @@ def scan():
             # Bei mehreren Treffern (z. B. firefox, firefox@beta) den normalen Cask bevorzugen
             info = sorted(by_app[app.lower()], key=lambda i: ("@" in i["token"], len(i["token"])))[0]
         else:
-            # Installationspakete nennen keinen App-Namen – über den Namen raten
+            # installer packages name no app – guess from the app name
             guess = app[:-4].lower().replace(" ", "-")
             info = by_token.get(guess)
             if not info or info["token"] in installed_tokens:
@@ -689,7 +848,7 @@ def scan():
 
 
 def add_entries(items):
-    """Einträge für Casks in die Liste aufnehmen (vor einem abschließenden "brew cleanup")."""
+    """Add list entries for casks (before a final "brew cleanup")."""
     entries = load_entries()
     have = {e["cmd"] for e in entries}
     new = []
@@ -712,16 +871,16 @@ def add_entries(items):
 def start_adopt(items, force):
     with RUN_LOCK:
         if RUN["running"] or ADOPT["running"]:
-            raise RuntimeError("Es läuft bereits ein Vorgang.")
+            raise UserError(M("busy"))
         items = [i for i in items if i.get("token") and i.get("app")]
         if not items:
-            raise RuntimeError("Keine Programme ausgewählt.")
+            raise UserError(M("noapps"))
         try:
             offset = os.path.getsize(LOG)
         except OSError:
             offset = 0
         keys = [i["token"] for i in items]
-        ADOPT.update(running=True, keys=keys, status={k: "wartet" for k in keys}, msg={}, lines=[],
+        ADOPT.update(running=True, keys=keys, status={k: "waiting" for k in keys}, msg={}, lines=[],
                      log_offset=offset, started=time.time(), meta={i["token"]: i for i in items}, added=[])
         args = [f"{i['token']}:{1 if force else 0}:{i['app']}" for i in items]
         proc = subprocess.Popen(["/bin/bash", ADOPTER, *args], stdout=subprocess.PIPE,
@@ -736,7 +895,7 @@ def _follow_adopt(proc):
         sym, _, rest = line.partition(" ")
         token, _, text = rest.partition(" ")
         if token in ADOPT["status"]:
-            ADOPT["status"][token] = {"▶": "läuft", "✓": "ok", "✗": "fehler"}.get(sym, ADOPT["status"][token])
+            ADOPT["status"][token] = {"▶": "running", "✓": "ok", "✗": "error"}.get(sym, ADOPT["status"][token])
             if text:
                 ADOPT["msg"][token] = text
     proc.wait()
@@ -748,7 +907,7 @@ def _follow_adopt(proc):
         ADOPT["running"] = False
 
 
-# ------------------------------------------------------------------ Server
+# --------------------------------------------------------------------- server
 class Handler(BaseHTTPRequestHandler):
     server_version = "Updater"
 
@@ -775,7 +934,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _state(self):
         s = load_schedule()
-        return {"entries": load_entries(), "schedule": s, "next": next_run_text(s), "lastRun": last_run(),
+        return {"entries": load_entries(), "schedule": s, "nextRun": next_run(s), "lastRun": last_run(), "lang": get_lang(),
                 "run": {k: RUN[k] for k in ("running", "ids", "status", "rc", "message")}}
 
     def do_GET(self):
@@ -784,7 +943,7 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         if u.path == "/":
             if not secrets.compare_digest(parse_qs(u.query).get("t", [""])[0], TOKEN):
-                return self._send(403, "<h3>Bitte den Updater über das Symbol auf dem Schreibtisch öffnen.</h3>",
+                return self._send(403, "<h3>" + M("open") + "</h3>",
                                   "text/html; charset=utf-8")
             with open(HTML, encoding="utf-8") as f:
                 return self._send(200, f.read(), "text/html; charset=utf-8")
@@ -826,24 +985,27 @@ class Handler(BaseHTTPRequestHandler):
         try:
             body = json.loads(self.rfile.read(length) or b"{}")
         except ValueError:
-            return self._send(400, {"error": "Ungültige Daten"})
+            return self._send(400, {"error": M("baddata")})
         path = urlparse(self.path).path
         try:
             if path == "/api/entries":
                 if RUN["running"] or ADOPT["running"]:
-                    raise RuntimeError("Während eines Vorgangs kann die Liste nicht geändert werden.")
+                    raise UserError(M("locked"))
                 save_entries(body.get("entries", []))
                 RUN.update(ids=[], status={})  # Positionen haben sich evtl. verschoben
                 return self._send(200, self._state())
             if path == "/api/run":
                 start_run([int(i) for i in body.get("ids", [])])
                 return self._send(200, {"ok": True})
+            if path == "/api/settings":
+                set_lang(str(body.get("lang", "")))
+                return self._send(200, {"ok": True})
             if path == "/api/adopt":
                 start_adopt(body.get("items", []), bool(body.get("force")))
                 return self._send(200, {"ok": True})
             if path == "/api/addentries":
                 if RUN["running"] or ADOPT["running"]:
-                    raise RuntimeError("Während eines Vorgangs kann die Liste nicht geändert werden.")
+                    raise UserError(M("locked"))
                 add_entries(body.get("items", []))
                 return self._send(200, self._state())
             if path == "/api/ignore":
@@ -892,15 +1054,20 @@ def main():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--install-schedule"]:   # vom Installer: Zeitplan (neu) einrichten
-        sch = apply_schedule(load_schedule())
-        print(next_run_text(sch))
+    if sys.argv[1:2] == ["--set-lang"]:          # from the installer: set language
+        set_lang(sys.argv[2])
+    elif sys.argv[1:] == ["--install-schedule"]:   # from the installer: (re)create schedule
+        nxt = next_run(apply_schedule(load_schedule()))
+        if nxt:
+            fmt = {"de": "%d.%m.%Y, %H:%M", "fr": "%d/%m/%Y %H:%M"}.get(get_lang(), "%Y-%m-%d %H:%M")
+            nxt = datetime.datetime.strptime(nxt, "%Y-%m-%d %H:%M").strftime(fmt)
+        print(M("next").format(nxt) if nxt else M("off"))
     else:
         main()
 __GUI_PY__
 cat > "$UPD_DIR/gui/index.html" <<'__INDEX_HTML__'
 <!DOCTYPE html>
-<html lang="de">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -1012,6 +1179,7 @@ cat > "$UPD_DIR/gui/index.html" <<'__INDEX_HTML__'
   details .ig { display: flex; align-items: center; gap: 10px; padding: 4px 0; }
   .note { display: block; font-size: 11.5px; color: var(--muted); margin-top: 3px; max-width: 260px; }
   .bye { text-align: center; padding: 80px 20px; color: var(--muted); }
+  .langsel { font-size: 12.5px; padding: 3px 6px; }
 </style>
 </head>
 <body>
@@ -1019,125 +1187,307 @@ cat > "$UPD_DIR/gui/index.html" <<'__INDEX_HTML__'
   <header>
     <div class="logo"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 3v5h5"/><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M20 21v-5h-5"/></svg></div>
     <div class="title">
-      <h1>Updater</h1>
+      <h1>Updater <select id="lang" class="langsel" aria-label="Language">
+        <option value="de">Deutsch</option><option value="en">English</option><option value="fr">Français</option></select></h1>
       <div class="sub" id="lastrun">–</div>
     </div>
     <div class="actions">
-      <button id="btnCheck" title="Fragt Homebrew, für welche Programme es neue Versionen gibt">Nach Updates suchen</button>
-      <button id="btnRunAll">Alle aktualisieren</button>
-      <button id="btnRunSel" class="primary">Ausgewählte aktualisieren</button>
+      <button id="btnCheck" data-i18n="check" data-i18n-title="checkTip"></button>
+      <button id="btnRunAll" data-i18n="runAll"></button>
+      <button id="btnRunSel" class="primary"></button>
     </div>
   </header>
 
   <section class="card">
-    <h2>Programme <span class="right" id="checked"></span></h2>
+    <h2><span data-i18n="programs"></span> <span class="right" id="checked"></span></h2>
     <table>
       <thead><tr>
-        <th class="sel"><input type="checkbox" id="selAll" title="Alle auswählen"></th>
-        <th>Produkt</th><th>Befehl</th><th>Status</th><th style="text-align:right;padding-right:14px">Aktiv · Bearbeiten</th>
+        <th class="sel"><input type="checkbox" id="selAll" data-i18n-title="selectAll"></th>
+        <th data-i18n="colProduct"></th><th data-i18n="colCommand"></th><th data-i18n="colStatus"></th>
+        <th style="text-align:right;padding-right:14px" data-i18n="colTools"></th>
       </tr></thead>
       <tbody id="rows"></tbody>
     </table>
     <div id="runBanner"></div>
     <div class="foot">
-      <button id="btnAdd">+ Eintrag hinzufügen</button>
-      <button id="btnEditConf" title="Die Liste als Textdatei in TextEdit öffnen">Als Text bearbeiten</button>
+      <button id="btnAdd" data-i18n="addEntry"></button>
+      <button id="btnEditConf" data-i18n="editText" data-i18n-title="editTextTip"></button>
       <span class="muted" id="selInfo"></span>
     </div>
   </section>
 
   <section class="card" id="adoptCard">
-    <h2>Programme zu Homebrew überführen
-      <span class="right"><button id="btnScan">Installierte Programme prüfen</button></span></h2>
-    <div class="intro" id="adoptIntro">Findet Programme in deinem Programme-Ordner, die du von Hand installiert hast, die es aber auch bei
-      Homebrew gibt. Nach der Übernahme hält der Updater sie automatisch aktuell. Einstellungen und Daten der Programme bleiben dabei erhalten.</div>
+    <h2><span data-i18n="adoptTitle"></span>
+      <span class="right"><button id="btnScan" data-i18n="scan"></button></span></h2>
+    <div class="intro" data-i18n="adoptIntro"></div>
     <div id="adoptBody" hidden>
       <table>
-        <thead><tr><th class="sel"><input type="checkbox" id="adSelAll" title="Alle empfohlenen auswählen"></th>
-          <th>Programm</th><th>Homebrew-Name</th><th>Hinweis</th><th style="text-align:right;padding-right:14px">Aktion</th></tr></thead>
+        <thead><tr><th class="sel"><input type="checkbox" id="adSelAll" data-i18n-title="selectAll"></th>
+          <th data-i18n="colApp"></th><th data-i18n="colCask"></th><th data-i18n="colNote"></th>
+          <th style="text-align:right;padding-right:14px" data-i18n="colAction"></th></tr></thead>
         <tbody id="adRows"></tbody>
       </table>
       <div id="adoptBanner"></div>
       <div class="foot">
-        <label class="muted" title="Wenn deine installierte Version nicht genau der aktuellen Homebrew-Version entspricht, kann Homebrew sie nicht einfach übernehmen. Dann wird die neueste Version darüber installiert – Einstellungen und Daten bleiben erhalten.">
-          <input type="checkbox" id="adForce" checked> Bei abweichender Version neueste Version installieren</label>
+        <label class="muted" data-i18n-title="forceTip"><input type="checkbox" id="adForce" checked> <span data-i18n="force"></span></label>
         <span style="flex:1"></span>
-        <button id="btnAdopt" class="primary" disabled>Ausgewählte übernehmen</button>
+        <button id="btnAdopt" class="primary" disabled></button>
       </div>
       <div id="notListed"></div>
-      <details id="ignoredBox" hidden><summary class="muted">Ausgeblendete Programme</summary><div id="ignoredList"></div></details>
+      <details id="ignoredBox" hidden><summary class="muted" data-i18n="hiddenApps"></summary><div id="ignoredList"></div></details>
     </div>
   </section>
 
   <section class="card">
-    <h2>Automatischer Lauf</h2>
+    <h2 data-i18n="schedTitle"></h2>
     <div class="sched">
-      <label><span class="switch"><input type="checkbox" id="schOn"><span></span></span> Wöchentlich automatisch aktualisieren</label>
-      <label>am <select id="schDay">
-        <option value="1">Montag</option><option value="2">Dienstag</option><option value="3">Mittwoch</option>
-        <option value="4">Donnerstag</option><option value="5">Freitag</option><option value="6">Samstag</option>
-        <option value="0">Sonntag</option></select></label>
-      <label>um <input type="time" id="schTime" step="60"> Uhr</label>
-      <button id="btnSched" class="primary" disabled>Speichern</button>
+      <label><span class="switch"><input type="checkbox" id="schOn"><span></span></span> <span data-i18n="schedOn"></span></label>
+      <label><span data-i18n="schedOnDay"></span> <select id="schDay"></select></label>
+      <label><span data-i18n="schedAt"></span> <input type="time" id="schTime" step="60"> <span data-i18n="schedClock"></span></label>
+      <button id="btnSched" class="primary" disabled data-i18n="save"></button>
       <div class="next" id="next"></div>
     </div>
   </section>
 
   <section class="card">
-    <h2>Protokoll
-      <span class="right"><button id="btnLog">Ganzes Protokoll öffnen</button></span></h2>
+    <h2><span data-i18n="logTitle"></span>
+      <span class="right"><button id="btnLog" data-i18n="openLog"></button></span></h2>
     <pre id="log">–</pre>
   </section>
 
-  <div style="text-align:center"><button id="btnQuit" class="icon">Fenster schließen</button></div>
+  <div style="text-align:center"><button id="btnQuit" class="icon" data-i18n="closeWin"></button></div>
 </main>
 
 <dialog id="dlg">
   <form method="dialog" id="dlgForm">
-    <h3 id="dlgTitle">Eintrag</h3>
-    <label>Produkt<input type="text" id="fProd" required placeholder="z. B. Spotify"></label>
-    <label>Was es macht<input type="text" id="fDesc" placeholder="z. B. Musik-Streaming"></label>
-    <label>Befehl<input type="text" id="fCmd" class="mono" required placeholder="brew upgrade --cask spotify"></label>
-    <div class="hint">Vorlagen:
-      <a data-t="cask">Homebrew-App</a> ·
-      <a data-t="formula">Kommandozeilen-Programm</a> ·
+    <h3 id="dlgTitle"></h3>
+    <label><span data-i18n="colProduct"></span><input type="text" id="fProd" required data-i18n-ph="phProduct"></label>
+    <label><span data-i18n="fDesc"></span><input type="text" id="fDesc" data-i18n-ph="phDesc"></label>
+    <label><span data-i18n="colCommand"></span><input type="text" id="fCmd" class="mono" required placeholder="brew upgrade --cask spotify"></label>
+    <div class="hint"><span data-i18n="templates"></span>
+      <a data-t="cask" data-i18n="tplCask"></a> ·
+      <a data-t="formula" data-i18n="tplFormula"></a> ·
       <a data-t="mas">App Store (mas)</a></div>
     <div class="btns">
-      <button type="button" id="dlgCancel">Abbrechen</button>
-      <button type="submit" class="primary" value="ok">Übernehmen</button>
+      <button type="button" id="dlgCancel" data-i18n="cancel"></button>
+      <button type="submit" class="primary" value="ok" data-i18n="apply"></button>
     </div>
   </form>
 </dialog>
 <div class="toast" id="toast"></div>
 
 <script>
+// ============================================================== translations
+const I18N = {
+  de: {
+    check: 'Nach Updates suchen', checkTip: 'Fragt Homebrew, für welche Programme es neue Versionen gibt', checking: 'Prüfe …',
+    runAll: 'Alle aktualisieren', runSel: n => `Ausgewählte aktualisieren (${n})`, running: 'Update läuft …',
+    programs: 'Programme', selectAll: 'Alle auswählen', colProduct: 'Produkt', colCommand: 'Befehl', colStatus: 'Status',
+    colTools: 'Aktiv · Bearbeiten', addEntry: '+ Eintrag hinzufügen', editText: 'Als Text bearbeiten',
+    editTextTip: 'Die Liste als Textdatei in TextEdit öffnen',
+    adoptTitle: 'Programme zu Homebrew überführen', scan: 'Installierte Programme prüfen', rescan: 'Erneut prüfen',
+    adoptIntro: 'Findet Programme in deinem Programme-Ordner, die du von Hand installiert hast, die es aber auch bei Homebrew gibt. Nach der Übernahme hält der Updater sie automatisch aktuell. Einstellungen und Daten der Programme bleiben dabei erhalten.',
+    colApp: 'Programm', colCask: 'Homebrew-Name', colNote: 'Hinweis', colAction: 'Aktion',
+    force: 'Bei abweichender Version neueste Version installieren',
+    forceTip: 'Entspricht die installierte Version nicht genau der aktuellen Homebrew-Version, wird die neueste Version darüber installiert – Einstellungen und Daten bleiben erhalten.',
+    adoptSel: n => `Ausgewählte übernehmen (${n})`, adopting: 'Übernahme läuft …', hiddenApps: 'Ausgeblendete Programme',
+    schedTitle: 'Automatischer Lauf', schedOn: 'Wöchentlich automatisch aktualisieren', schedOnDay: 'am', schedAt: 'um',
+    schedClock: 'Uhr', save: 'Speichern', logTitle: 'Protokoll', openLog: 'Ganzes Protokoll öffnen', closeWin: 'Fenster schließen',
+    fDesc: 'Was es macht', phProduct: 'z. B. Spotify', phDesc: 'z. B. Musik-Streaming', templates: 'Vorlagen:',
+    tplCask: 'Homebrew-App', tplFormula: 'Kommandozeilen-Programm', cancel: 'Abbrechen', apply: 'Übernehmen',
+    dlgAdd: 'Eintrag hinzufügen', dlgEdit: 'Eintrag bearbeiten',
+    days: ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'],
+    stRunning: 'läuft …', stWaiting: 'wartet', stDone: '✓ erledigt', stError: '✗ Fehler', stSkipped: 'übersprungen',
+    stDisabled: 'deaktiviert', stCurrent: 'aktuell', stUpdate: t => `Update: ${t}`, nUpdates: n => `${n} Update${n > 1 ? 's' : ''}`,
+    tipEnabled: 'Aktiv: wird bei „Alle“ und beim automatischen Lauf ausgeführt', tipUp: 'Nach oben', tipDown: 'Nach unten',
+    tipEdit: 'Bearbeiten', tipDel: 'Löschen', emptyList: 'Die Liste ist leer.',
+    selInfo: (a, d) => `${a} aktiv · ${d} deaktiviert`, checkedAt: t => `Stand der Prüfung: ${t}`,
+    lastRun: (t, r) => `Letzter Lauf: ${t} · ${r}`, allOk: n => `alle ${n} erfolgreich`, nErrors: n => `${n} Fehler`,
+    noRun: 'Noch kein Update-Lauf protokolliert', notSaved: 'Noch nicht gespeichert.',
+    nextOff: 'Automatischer Lauf ist ausgeschaltet.', nextRun: w => `Nächster automatischer Lauf: <b>${w}</b>`,
+    today: 'heute', tomorrow: 'morgen', at: 'um', clockSuffix: ' Uhr', noLog: 'Noch keine Einträge.',
+    bannerRunning: 'Update läuft – Fenster kann offen bleiben. Falls nötig, fragt ein Fenster nach deinem Mac-Passwort.',
+    bannerBusy: 'Es läuft gerade schon ein Update (z. B. der automatische Lauf). Bitte später erneut versuchen.',
+    bannerSomeFail: (o, b) => `${o} erfolgreich, ${b} fehlgeschlagen – Details im Protokoll unten.`,
+    bannerAllOk: n => `Fertig: alle ${n} Updates erfolgreich.`,
+    toastUpdates: n => n ? `${n} Update${n > 1 ? 's' : ''} verfügbar` : 'Alles aktuell', checkFailed: 'Prüfung fehlgeschlagen: ',
+    kOk: 'empfohlen', kAuto: 'aktualisiert sich selbst', kAutoNote: 'Übernahme möglich, aber meist nicht nötig.',
+    kPkg: 'Installationspaket', kPkgNote: 'Wird neu installiert und greift ins System ein – nur übernehmen, wenn du sicher bist.',
+    kStore: 'App Store', kStoreNote: 'Wird über den App Store aktualisiert.',
+    adRunning: 'wird übernommen …', adIsRunning: '⚠︎ läuft gerade – vor der Übernahme beenden', hide: 'Ausblenden',
+    hideTip: 'Nicht mehr vorschlagen', unhide: 'wieder anzeigen', noCandidates: 'Keine weiteren Programme gefunden, die Homebrew übernehmen kann. 🎉',
+    notListed: 'Schon über Homebrew installiert, aber nicht in deiner Update-Liste:', addToList: 'Zur Update-Liste hinzufügen',
+    noFormula: 'Kommandozeilen-Programme (<code>brew install …</code>) werden noch nicht aktualisiert.',
+    addFormula: '„brew upgrade --formula“ hinzufügen', added: 'Zur Update-Liste hinzugefügt',
+    formulaName: 'Homebrew-Programme', formulaDesc: 'Alle Kommandozeilen-Programme',
+    confirmRunning: l => `Bitte zuerst beenden: ${l}\n\nTrotzdem fortfahren? (Laufende Programme werden übersprungen.)`,
+    confirmPkg: l => `${l}: wird über ein Installationspaket neu installiert. Fortfahren?`,
+    bannerAdopting: 'Übernahme läuft. Falls nötig, fragt ein Fenster nach deinem Mac-Passwort.',
+    adoptSomeFail: (o, b) => `${o} übernommen, ${b} nicht möglich – Gründe stehen in der Spalte „Hinweis“.`,
+    adoptAllOk: n => `Fertig: ${n} Programm${n === 1 ? '' : 'e'} übernommen und in die Update-Liste eingetragen.`,
+    AD_ADOPTED: 'übernommen', AD_ALREADY: 'war bereits übernommen', AD_FORCED: 'neueste Version installiert',
+    AD_RUNNING: 'läuft gerade – bitte beenden und erneut versuchen', AD_FORCEFAIL: 'Installation fehlgeschlagen – Details im Protokoll',
+    AD_DIFFERS: 'installierte Version weicht ab – mit „neueste Version installieren“ erneut versuchen',
+    confirmDel: p => `„${p}“ aus der Liste entfernen?\n(Das Programm selbst bleibt installiert.)`,
+    toastTextEdit: 'Liste in TextEdit geöffnet – nach dem Speichern hier neu laden (⌘R)', toastSched: 'Zeitplan gespeichert',
+    offline: 'Verbindung zum Updater-Dienst unterbrochen – verbinde neu …',
+    offlineErr: 'Keine Verbindung zum Updater-Dienst. Er wird gerade neu verbunden – bitte gleich noch einmal versuchen.',
+    noConn: 'Keine Verbindung', noConnHint: 'Bitte den Updater über das Symbol auf dem Schreibtisch neu öffnen.', error: 'Fehler',
+  },
+  en: {
+    check: 'Check for updates', checkTip: 'Asks Homebrew which apps have new versions', checking: 'Checking …',
+    runAll: 'Update all', runSel: n => `Update selected (${n})`, running: 'Updating …',
+    programs: 'Apps', selectAll: 'Select all', colProduct: 'Product', colCommand: 'Command', colStatus: 'Status',
+    colTools: 'Active · Edit', addEntry: '+ Add entry', editText: 'Edit as text', editTextTip: 'Open the list as a text file in TextEdit',
+    adoptTitle: 'Move apps to Homebrew', scan: 'Scan installed apps', rescan: 'Scan again',
+    adoptIntro: 'Finds apps in your Applications folder that you installed manually but that are also available on Homebrew. Once moved, Updater keeps them up to date automatically. App settings and data are kept.',
+    colApp: 'App', colCask: 'Homebrew name', colNote: 'Note', colAction: 'Action',
+    force: 'If the version differs, install the latest version',
+    forceTip: 'If the installed version does not exactly match the current Homebrew version, the latest version is installed over it – settings and data are kept.',
+    adoptSel: n => `Move selected (${n})`, adopting: 'Moving …', hiddenApps: 'Hidden apps',
+    schedTitle: 'Automatic run', schedOn: 'Update automatically every week', schedOnDay: 'on', schedAt: 'at',
+    schedClock: '', save: 'Save', logTitle: 'Log', openLog: 'Open full log', closeWin: 'Close window',
+    fDesc: 'What it does', phProduct: 'e.g. Spotify', phDesc: 'e.g. Music streaming', templates: 'Templates:',
+    tplCask: 'Homebrew app', tplFormula: 'Command-line tool', cancel: 'Cancel', apply: 'Apply',
+    dlgAdd: 'Add entry', dlgEdit: 'Edit entry',
+    days: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'],
+    stRunning: 'running …', stWaiting: 'waiting', stDone: '✓ done', stError: '✗ error', stSkipped: 'skipped',
+    stDisabled: 'disabled', stCurrent: 'up to date', stUpdate: t => `Update: ${t}`, nUpdates: n => `${n} update${n > 1 ? 's' : ''}`,
+    tipEnabled: 'Active: included in “Update all” and the automatic run', tipUp: 'Move up', tipDown: 'Move down',
+    tipEdit: 'Edit', tipDel: 'Delete', emptyList: 'The list is empty.',
+    selInfo: (a, d) => `${a} active · ${d} disabled`, checkedAt: t => `Checked at ${t}`,
+    lastRun: (t, r) => `Last run: ${t} · ${r}`, allOk: n => `all ${n} succeeded`, nErrors: n => `${n} failed`,
+    noRun: 'No update run logged yet', notSaved: 'Not saved yet.',
+    nextOff: 'Automatic run is turned off.', nextRun: w => `Next automatic run: <b>${w}</b>`,
+    today: 'today', tomorrow: 'tomorrow', at: 'at', clockSuffix: '', noLog: 'No entries yet.',
+    bannerRunning: 'Update running – you can keep this window open. If needed, a dialog will ask for your Mac password.',
+    bannerBusy: 'Another update is already running (e.g. the automatic run). Please try again later.',
+    bannerSomeFail: (o, b) => `${o} succeeded, ${b} failed – see the log below for details.`,
+    bannerAllOk: n => `Done: all ${n} updates succeeded.`,
+    toastUpdates: n => n ? `${n} update${n > 1 ? 's' : ''} available` : 'Everything is up to date', checkFailed: 'Check failed: ',
+    kOk: 'recommended', kAuto: 'updates itself', kAutoNote: 'Can be moved, but usually not necessary.',
+    kPkg: 'Installer package', kPkgNote: 'Will be reinstalled and changes system components – only move it if you are sure.',
+    kStore: 'App Store', kStoreNote: 'Updated by the App Store.',
+    adRunning: 'moving …', adIsRunning: '⚠︎ currently running – quit it before moving', hide: 'Hide',
+    hideTip: 'Don’t suggest again', unhide: 'show again', noCandidates: 'No more apps found that Homebrew can take over. 🎉',
+    notListed: 'Installed with Homebrew but not in your update list:', addToList: 'Add to update list',
+    noFormula: 'Command-line tools (<code>brew install …</code>) are not being updated yet.',
+    addFormula: 'Add “brew upgrade --formula”', added: 'Added to the update list',
+    formulaName: 'Homebrew tools', formulaDesc: 'All command-line tools',
+    confirmRunning: l => `Please quit first: ${l}\n\nContinue anyway? (Running apps will be skipped.)`,
+    confirmPkg: l => `${l}: will be reinstalled from an installer package. Continue?`,
+    bannerAdopting: 'Moving apps. If needed, a dialog will ask for your Mac password.',
+    adoptSomeFail: (o, b) => `${o} moved, ${b} not possible – see the “Note” column for reasons.`,
+    adoptAllOk: n => `Done: ${n} app${n === 1 ? '' : 's'} moved and added to the update list.`,
+    AD_ADOPTED: 'moved', AD_ALREADY: 'was already moved', AD_FORCED: 'latest version installed',
+    AD_RUNNING: 'currently running – please quit it and try again', AD_FORCEFAIL: 'installation failed – see the log',
+    AD_DIFFERS: 'installed version differs – try again with “install the latest version”',
+    confirmDel: p => `Remove “${p}” from the list?\n(The app itself stays installed.)`,
+    toastTextEdit: 'List opened in TextEdit – reload here after saving (⌘R)', toastSched: 'Schedule saved',
+    offline: 'Connection to the Updater service lost – reconnecting …',
+    offlineErr: 'No connection to the Updater service. Reconnecting – please try again in a moment.',
+    noConn: 'No connection', noConnHint: 'Please reopen Updater using the icon on your desktop.', error: 'Error',
+  },
+  fr: {
+    check: 'Rechercher des mises à jour', checkTip: 'Demande à Homebrew quelles applications ont une nouvelle version', checking: 'Vérification …',
+    runAll: 'Tout mettre à jour', runSel: n => `Mettre à jour la sélection (${n})`, running: 'Mise à jour en cours …',
+    programs: 'Applications', selectAll: 'Tout sélectionner', colProduct: 'Produit', colCommand: 'Commande', colStatus: 'État',
+    colTools: 'Actif · Modifier', addEntry: '+ Ajouter une entrée', editText: 'Modifier en texte', editTextTip: 'Ouvrir la liste dans TextEdit',
+    adoptTitle: 'Transférer des applications vers Homebrew', scan: 'Analyser les applications', rescan: 'Analyser à nouveau',
+    adoptIntro: 'Trouve les applications de votre dossier Applications installées manuellement et également disponibles sur Homebrew. Une fois transférées, Updater les maintient à jour automatiquement. Les réglages et données des applications sont conservés.',
+    colApp: 'Application', colCask: 'Nom Homebrew', colNote: 'Remarque', colAction: 'Action',
+    force: 'Si la version diffère, installer la dernière version',
+    forceTip: 'Si la version installée ne correspond pas exactement à la version actuelle de Homebrew, la dernière version est installée par-dessus – réglages et données sont conservés.',
+    adoptSel: n => `Transférer la sélection (${n})`, adopting: 'Transfert en cours …', hiddenApps: 'Applications masquées',
+    schedTitle: 'Exécution automatique', schedOn: 'Mettre à jour automatiquement chaque semaine', schedOnDay: 'le', schedAt: 'à',
+    schedClock: '', save: 'Enregistrer', logTitle: 'Journal', openLog: 'Ouvrir le journal complet', closeWin: 'Fermer la fenêtre',
+    fDesc: 'Ce que ça fait', phProduct: 'p. ex. Spotify', phDesc: 'p. ex. Streaming musical', templates: 'Modèles :',
+    tplCask: 'Application Homebrew', tplFormula: 'Outil en ligne de commande', cancel: 'Annuler', apply: 'Valider',
+    dlgAdd: 'Ajouter une entrée', dlgEdit: 'Modifier l’entrée',
+    days: ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'],
+    stRunning: 'en cours …', stWaiting: 'en attente', stDone: '✓ terminé', stError: '✗ erreur', stSkipped: 'ignoré',
+    stDisabled: 'désactivé', stCurrent: 'à jour', stUpdate: t => `Mise à jour : ${t}`, nUpdates: n => `${n} mise${n > 1 ? 's' : ''} à jour`,
+    tipEnabled: 'Actif : inclus dans « Tout mettre à jour » et l’exécution automatique', tipUp: 'Monter', tipDown: 'Descendre',
+    tipEdit: 'Modifier', tipDel: 'Supprimer', emptyList: 'La liste est vide.',
+    selInfo: (a, d) => `${a} actif${a > 1 ? 's' : ''} · ${d} désactivé${d > 1 ? 's' : ''}`, checkedAt: t => `Vérifié à ${t}`,
+    lastRun: (t, r) => `Dernière exécution : ${t} · ${r}`, allOk: n => `${n}/${n} réussies`, nErrors: n => `${n} échec${n > 1 ? 's' : ''}`,
+    noRun: 'Aucune mise à jour enregistrée pour l’instant', notSaved: 'Pas encore enregistré.',
+    nextOff: 'L’exécution automatique est désactivée.', nextRun: w => `Prochaine exécution automatique : <b>${w}</b>`,
+    today: 'aujourd’hui', tomorrow: 'demain', at: 'à', clockSuffix: '', noLog: 'Aucune entrée pour l’instant.',
+    bannerRunning: 'Mise à jour en cours – vous pouvez laisser cette fenêtre ouverte. Si nécessaire, une fenêtre demandera votre mot de passe Mac.',
+    bannerBusy: 'Une mise à jour est déjà en cours (p. ex. l’exécution automatique). Veuillez réessayer plus tard.',
+    bannerSomeFail: (o, b) => `${o} réussie${o > 1 ? 's' : ''}, ${b} en échec – détails dans le journal ci-dessous.`,
+    bannerAllOk: n => `Terminé : les ${n} mises à jour ont réussi.`,
+    toastUpdates: n => n ? `${n} mise${n > 1 ? 's' : ''} à jour disponible${n > 1 ? 's' : ''}` : 'Tout est à jour', checkFailed: 'Échec de la vérification : ',
+    kOk: 'recommandé', kAuto: 'se met à jour seule', kAutoNote: 'Transfert possible, mais généralement inutile.',
+    kPkg: 'Paquet d’installation', kPkgNote: 'Sera réinstallée et modifie des composants système – à transférer seulement si vous êtes sûr.',
+    kStore: 'App Store', kStoreNote: 'Mise à jour par l’App Store.',
+    adRunning: 'transfert …', adIsRunning: '⚠︎ en cours d’exécution – à quitter avant le transfert', hide: 'Masquer',
+    hideTip: 'Ne plus proposer', unhide: 'afficher à nouveau', noCandidates: 'Aucune autre application que Homebrew peut reprendre. 🎉',
+    notListed: 'Installées avec Homebrew, mais absentes de votre liste :', addToList: 'Ajouter à la liste',
+    noFormula: 'Les outils en ligne de commande (<code>brew install …</code>) ne sont pas encore mis à jour.',
+    addFormula: 'Ajouter « brew upgrade --formula »', added: 'Ajouté à la liste',
+    formulaName: 'Outils Homebrew', formulaDesc: 'Tous les outils en ligne de commande',
+    confirmRunning: l => `Veuillez d’abord quitter : ${l}\n\nContinuer quand même ? (Les applications ouvertes seront ignorées.)`,
+    confirmPkg: l => `${l} : sera réinstallée à partir d’un paquet d’installation. Continuer ?`,
+    bannerAdopting: 'Transfert en cours. Si nécessaire, une fenêtre demandera votre mot de passe Mac.',
+    adoptSomeFail: (o, b) => `${o} transférée${o > 1 ? 's' : ''}, ${b} impossible${b > 1 ? 's' : ''} – raisons dans la colonne « Remarque ».`,
+    adoptAllOk: n => `Terminé : ${n} application${n > 1 ? 's' : ''} transférée${n > 1 ? 's' : ''} et ajoutée${n > 1 ? 's' : ''} à la liste.`,
+    AD_ADOPTED: 'transférée', AD_ALREADY: 'déjà transférée', AD_FORCED: 'dernière version installée',
+    AD_RUNNING: 'en cours d’exécution – quittez-la et réessayez', AD_FORCEFAIL: 'échec de l’installation – voir le journal',
+    AD_DIFFERS: 'la version installée diffère – réessayez avec « installer la dernière version »',
+    confirmDel: p => `Retirer « ${p} » de la liste ?\n(L’application reste installée.)`,
+    toastTextEdit: 'Liste ouverte dans TextEdit – rechargez ici après l’enregistrement (⌘R)', toastSched: 'Planification enregistrée',
+    offline: 'Connexion au service Updater perdue – reconnexion …',
+    offlineErr: 'Pas de connexion au service Updater. Reconnexion en cours – réessayez dans un instant.',
+    noConn: 'Pas de connexion', noConnHint: 'Veuillez rouvrir Updater avec l’icône sur votre bureau.', error: 'Erreur',
+  },
+};
+let LANG = 'de';
+const T = (k, ...a) => { const v = (I18N[LANG] || I18N.en)[k] ?? I18N.en[k] ?? k; return typeof v === 'function' ? v(...a) : v; };
+
+function applyStatic() {
+  document.documentElement.lang = LANG;
+  $('lang').value = LANG;
+  document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = T(el.dataset.i18n); });
+  document.querySelectorAll('[data-i18n-title]').forEach(el => { el.title = T(el.dataset.i18nTitle); });
+  document.querySelectorAll('[data-i18n-ph]').forEach(el => { el.placeholder = T(el.dataset.i18nPh); });
+  const day = $('schDay').value;
+  $('schDay').innerHTML = [1, 2, 3, 4, 5, 6, 0].map(d => `<option value="${d}">${T('days')[d]}</option>`).join('');
+  if (day) $('schDay').value = day;
+  if (scanData) $('btnScan').textContent = T('rescan');
+}
+function setLang(l) { LANG = I18N[l] ? l : 'en'; applyStatic(); render(); renderAdopt(); setLog(lastLog); }
+
+// ============================================================== basics
 const TOKEN = new URLSearchParams(location.search).get('t') || sessionStorage.getItem('updTok') || '';
 sessionStorage.setItem('updTok', TOKEN);
 history.replaceState(null, '', '/');
 
 let S = { entries: [], schedule: {}, run: {} };
 let outdated = null, selected = new Set(), pollTimer = null, schedDirty = false, editIdx = null;
-const $ = id => document.getElementById(id);
+let scanData = null, adSel = new Set(), adoptTimer = null, AD = { status: {}, msg: {} };
+function $(id) { return document.getElementById(id); }
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const appName = a => a.replace(/\.app$/, '');
 
 async function api(path, body) {
   const opt = { headers: { 'X-Token': TOKEN } };
   if (body !== undefined) { opt.method = 'POST'; opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
   let r;
   try { r = await fetch(path, opt); }
-  catch (e) { offline(); throw new Error('Keine Verbindung zum Updater-Dienst. Er wird gerade neu verbunden – bitte gleich noch einmal versuchen.'); }
+  catch (e) { offline(); throw new Error(T('offlineErr')); }
   if (isOffline) online();
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error || ('Fehler ' + r.status));
+  if (!r.ok) throw new Error(j.error || (T('error') + ' ' + r.status));
   return j;
 }
-// --- Verbindung verloren? Automatisch neu verbinden
 let isOffline = false, reconnectTimer = null;
 function offline() {
   if (isOffline) return; isOffline = true;
   let b = $('offline');
   if (!b) { b = document.createElement('div'); b.id = 'offline'; document.body.prepend(b); }
-  b.className = 'offline'; b.textContent = 'Verbindung zum Updater-Dienst unterbrochen – verbinde neu …';
+  b.className = 'offline'; b.textContent = T('offline');
   reconnectTimer = setInterval(() => fetch('/api/ping', { headers: { 'X-Token': TOKEN } })
     .then(r => { if (r.ok) { online(); load().catch(() => {}); } }).catch(() => {}), 3000);
 }
@@ -1147,14 +1497,27 @@ function online() {
 }
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2600); }
 
-// --- Status je Eintrag aus "brew outdated" ableiten
+// --- date and time in the chosen language
+const fmtClock = d => d.toLocaleTimeString(LANG, { hour: '2-digit', minute: '2-digit' }) + T('clockSuffix');
+const fmtDate = (d, withYear) => d.toLocaleDateString(LANG, withYear ? { day: 'numeric', month: 'numeric', year: 'numeric' } : { weekday: 'long', day: 'numeric', month: 'long' });
+function parseLocal(s) { const m = String(s || '').match(/^(\d{4})-(\d\d)-(\d\d)[ T](\d\d):(\d\d)/); return m ? new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5]) : null; }
+function nextText() {
+  const n = parseLocal(S.nextRun);
+  if (!S.schedule.enabled || !n) return esc(T('nextOff'));
+  const now = new Date(), d0 = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const diff = Math.round((new Date(n.getFullYear(), n.getMonth(), n.getDate()) - d0) / 864e5);
+  const day = diff === 0 ? T('today') : diff === 1 ? T('tomorrow') : fmtDate(n);
+  return T('nextRun', esc(`${day} ${T('at')} ${fmtClock(n)}`));
+}
+
+// --- status per entry, derived from "brew outdated"
 function updateInfo(cmd) {
   if (!outdated) return null;
   let m = cmd.match(/^brew upgrade --cask\s+(\S+)\s*$/);
   if (m) { const c = outdated.casks[m[1]]; return c ? { upd: true, text: `${c.installed} → ${c.current}` } : { upd: false }; }
   if (/^brew upgrade(\s+--formula)?\s*$/.test(cmd)) {
     const n = Object.keys(outdated.formulae).length + (/--formula/.test(cmd) ? 0 : Object.keys(outdated.casks).length);
-    return n ? { upd: true, text: `${n} Update${n > 1 ? 's' : ''}`, title: Object.keys(outdated.formulae).join(', ') } : { upd: false };
+    return n ? { upd: true, count: n, title: Object.keys(outdated.formulae).join(', ') } : { upd: false };
   }
   m = cmd.match(/^brew upgrade(?:\s+--formula)?\s+(\S+)\s*$/);
   if (m) { const f = outdated.formulae[m[1]]; return f ? { upd: true, text: `${f.installed} → ${f.current}` } : { upd: false }; }
@@ -1162,15 +1525,15 @@ function updateInfo(cmd) {
 }
 function statusChip(i, e) {
   const rs = (S.run.status || {})[i];
-  if (rs === 'läuft') return '<span class="chip run"><span class="spin"></span>läuft …</span>';
-  if (rs === 'wartet') return '<span class="chip run">wartet</span>';
-  if (rs === 'ok') return '<span class="chip ok">✓ erledigt</span>';
-  if (rs === 'fehler') return '<span class="chip err">✗ Fehler</span>';
-  if (rs === 'übersprungen') return '<span class="chip">übersprungen</span>';
-  if (!e.enabled) return '<span class="chip">deaktiviert</span>';
+  if (rs === 'running') return `<span class="chip run"><span class="spin"></span>${T('stRunning')}</span>`;
+  if (rs === 'waiting') return `<span class="chip run">${T('stWaiting')}</span>`;
+  if (rs === 'ok') return `<span class="chip ok">${T('stDone')}</span>`;
+  if (rs === 'error') return `<span class="chip err">${T('stError')}</span>`;
+  if (rs === 'skipped') return `<span class="chip">${T('stSkipped')}</span>`;
+  if (!e.enabled) return `<span class="chip">${T('stDisabled')}</span>`;
   const u = updateInfo(e.cmd);
   if (!u) return '<span class="chip">–</span>';
-  return u.upd ? `<span class="chip upd" title="${esc(u.title || '')}">Update: ${esc(u.text)}</span>` : '<span class="chip ok">aktuell</span>';
+  return u.upd ? `<span class="chip upd" title="${esc(u.title || '')}">${esc(u.count ? T('nUpdates', u.count) : T('stUpdate', u.text))}</span>` : `<span class="chip ok">${T('stCurrent')}</span>`;
 }
 
 function render() {
@@ -1182,32 +1545,29 @@ function render() {
       <td class="cmd"><code>${esc(e.cmd)}</code></td>
       <td class="status">${statusChip(String(i), e)}</td>
       <td class="tools keep">
-        <label class="switch" title="Aktiv: wird bei „Alle“ und beim automatischen Lauf ausgeführt"><input type="checkbox" data-en="${i}" ${e.enabled ? 'checked' : ''} ${running ? 'disabled' : ''}><span></span></label>
-        <button class="icon" data-up="${i}" title="Nach oben" ${i === 0 || running ? 'disabled' : ''}>↑</button>
-        <button class="icon" data-down="${i}" title="Nach unten" ${i === S.entries.length - 1 || running ? 'disabled' : ''}>↓</button>
-        <button class="icon" data-edit="${i}" title="Bearbeiten" ${running ? 'disabled' : ''}>✎</button>
-        <button class="icon" data-del="${i}" title="Löschen" ${running ? 'disabled' : ''}>✕</button>
+        <label class="switch" title="${esc(T('tipEnabled'))}"><input type="checkbox" data-en="${i}" ${e.enabled ? 'checked' : ''} ${running ? 'disabled' : ''}><span></span></label>
+        <button class="icon" data-up="${i}" title="${T('tipUp')}" ${i === 0 || running ? 'disabled' : ''}>↑</button>
+        <button class="icon" data-down="${i}" title="${T('tipDown')}" ${i === S.entries.length - 1 || running ? 'disabled' : ''}>↓</button>
+        <button class="icon" data-edit="${i}" title="${T('tipEdit')}" ${running ? 'disabled' : ''}>✎</button>
+        <button class="icon" data-del="${i}" title="${T('tipDel')}" ${running ? 'disabled' : ''}>✕</button>
       </td>
-    </tr>`).join('') || '<tr><td colspan="5" style="padding:24px;text-align:center;color:var(--muted)">Die Liste ist leer.</td></tr>';
+    </tr>`).join('') || `<tr><td colspan="5" style="padding:24px;text-align:center;color:var(--muted)">${T('emptyList')}</td></tr>`;
 
   const active = S.entries.map((e, i) => e.enabled ? i : -1).filter(i => i >= 0);
   const nSel = active.filter(i => selected.has(i)).length;
   $('selAll').checked = active.length > 0 && nSel === active.length;
   $('selAll').indeterminate = nSel > 0 && nSel < active.length;
   $('selAll').disabled = running;
-  $('btnRunSel').textContent = running ? 'Update läuft …' : `Ausgewählte aktualisieren (${nSel})`;
+  $('btnRunSel').textContent = running ? T('running') : T('runSel', nSel);
   $('btnRunSel').disabled = running || !nSel;
   $('btnRunAll').disabled = running || !active.length;
   $('btnCheck').disabled = running;
   $('btnAdd').disabled = $('btnEditConf').disabled = running;
-  $('selInfo').textContent = `${active.length} aktiv · ${S.entries.length - active.length} deaktiviert`;
-  $('checked').textContent = outdated ? `Stand der Prüfung: ${outdated.checked} Uhr` : '';
+  $('selInfo').textContent = T('selInfo', active.length, S.entries.length - active.length);
+  $('checked').textContent = outdated ? T('checkedAt', fmtClock(new Date(outdated.checked * 1000))) : '';
 
-  const lr = S.lastRun;
-  let res = lr ? lr.result : '';
-  const mm = res.match(/(\d+) erfolgreich, (\d+) fehlgeschlagen/);
-  if (mm) res = +mm[2] ? `${mm[2]} Fehler` : `alle ${mm[1]} erfolgreich`;
-  $('lastrun').textContent = lr ? `Letzter Lauf: ${fmtTime(lr.time)} · ${res}` : 'Noch kein Update-Lauf protokolliert';
+  const lr = S.lastRun, lt = lr && parseLocal(lr.time);
+  $('lastrun').textContent = lr && lt ? T('lastRun', `${fmtDate(lt, true)}, ${fmtClock(lt)}`, lr.fail ? T('nErrors', lr.fail) : T('allOk', lr.ok)) : T('noRun');
 
   if (!schedDirty) {
     const s = S.schedule;
@@ -1217,26 +1577,22 @@ function render() {
     $('btnSched').disabled = true;
   }
   $('schDay').disabled = $('schTime').disabled = !$('schOn').checked;
-  $('next').innerHTML = schedDirty ? 'Noch nicht gespeichert.' : esc(S.next).replace(/: (.*)$/, ': <b>$1</b>');
-}
-function fmtTime(ts) {
-  const m = ts.match(/^(\d{4})-(\d\d)-(\d\d) (\d\d:\d\d)/);
-  return m ? `${m[3]}.${m[2]}.${m[1]}, ${m[4]} Uhr` : ts;
+  $('next').innerHTML = schedDirty ? esc(T('notSaved')) : nextText();
 }
 
 async function load() {
   S = await api('/api/state');
-  if (!load.done) { S.entries.forEach((e, i) => e.enabled && selected.add(i)); load.done = true; }
+  if (!load.done) { S.entries.forEach((e, i) => e.enabled && selected.add(i)); load.done = true; LANG = S.lang || LANG; applyStatic(); }
   render();
   if (S.run.running) startPolling(); else showLog();
 }
-async function showLog() {
-  try { const r = await api('/api/log'); setLog(r.log); } catch (e) {}
-}
+async function showLog() { try { const r = await api('/api/log'); setLog(r.log); } catch (e) {} }
+let lastLog = '';
 function setLog(text) {
+  lastLog = text || '';
   const pre = $('log');
   const atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 30;
-  pre.textContent = (text || '').trim() || 'Noch keine Einträge.';
+  pre.textContent = (text || '').trim() || T('noLog');
   if (atBottom) pre.scrollTop = pre.scrollHeight;
 }
 async function saveEntries(entries) {
@@ -1244,12 +1600,12 @@ async function saveEntries(entries) {
   catch (e) { alert(e.message); load(); }
 }
 
-// --- Updates ausführen
+// --- run updates
 async function run(ids) {
   try {
     await api('/api/run', { ids });
-    S.run = { running: true, status: Object.fromEntries(ids.map(i => [String(i), 'wartet'])) };
-    $('runBanner').innerHTML = '<div class="banner info">Update läuft – Fenster kann offen bleiben. Falls nötig, fragt ein Fenster nach deinem Mac-Passwort.</div>';
+    S.run = { running: true, status: Object.fromEntries(ids.map(i => [String(i), 'waiting'])) };
+    $('runBanner').innerHTML = `<div class="banner info">${T('bannerRunning')}</div>`;
     render(); startPolling();
   } catch (e) { alert(e.message); }
 }
@@ -1262,10 +1618,10 @@ function startPolling() {
       if (!r.running) {
         clearInterval(pollTimer); pollTimer = null;
         const vals = Object.values(r.status || {});
-        const ok = vals.filter(v => v === 'ok').length, bad = vals.filter(v => v === 'fehler').length;
-        $('runBanner').innerHTML = r.message ? `<div class="banner err">${esc(r.message)}</div>`
-          : bad ? `<div class="banner err">${ok} erfolgreich, ${bad} fehlgeschlagen – Details im Protokoll unten.</div>`
-          : `<div class="banner ok">Fertig: alle ${ok} Updates erfolgreich.</div>`;
+        const ok = vals.filter(v => v === 'ok').length, bad = vals.filter(v => v === 'error').length;
+        $('runBanner').innerHTML = r.message === 'busy' ? `<div class="banner err">${T('bannerBusy')}</div>`
+          : bad ? `<div class="banner err">${T('bannerSomeFail', ok, bad)}</div>`
+          : `<div class="banner ok">${T('bannerAllOk', ok)}</div>`;
         const st = await api('/api/state'); S.lastRun = st.lastRun; S.run = r; render();
         if (outdated) checkOutdated(true);
       }
@@ -1273,42 +1629,36 @@ function startPolling() {
   }, 1000);
 }
 async function checkOutdated(quiet) {
-  const b = $('btnCheck'); b.disabled = true; b.textContent = 'Prüfe …';
+  const b = $('btnCheck'); b.disabled = true; b.textContent = T('checking');
   try { outdated = await api('/api/outdated'); S.run.status = {}; render();
         const n = Object.keys(outdated.casks).length + Object.keys(outdated.formulae).length;
-        if (!quiet) toast(n ? `${n} Update${n > 1 ? 's' : ''} verfügbar` : 'Alles aktuell'); }
-  catch (e) { if (!quiet) alert('Prüfung fehlgeschlagen: ' + e.message); }
-  b.textContent = 'Nach Updates suchen'; render();
+        if (!quiet) toast(T('toastUpdates', n)); }
+  catch (e) { if (!quiet) alert(T('checkFailed') + e.message); }
+  b.textContent = T('check'); render();
 }
 
-// --- Programme zu Homebrew überführen
-let scanData = null, adSel = new Set(), adoptTimer = null, AD = { status: {}, msg: {} };
-const KIND = {
-  ok:       ['ok',  'empfohlen', ''],
-  auto:     ['',    'aktualisiert sich selbst', 'Übernahme möglich, aber meist nicht nötig.'],
-  pkg:      ['upd', 'Installationspaket', 'Wird neu installiert und greift ins System ein – nur übernehmen, wenn du sicher bist.'],
-  appstore: ['',    'App Store', 'Wird über den App Store aktualisiert.'],
-};
+// --- move apps to Homebrew
+const KIND = { ok: ['ok', 'kOk', ''], auto: ['', 'kAuto', 'kAutoNote'], pkg: ['upd', 'kPkg', 'kPkgNote'], appstore: ['', 'kStore', 'kStoreNote'] };
 async function doScan() {
-  const b = $('btnScan'); b.disabled = true; b.textContent = 'Prüfe …';
+  const b = $('btnScan'); b.disabled = true; b.textContent = T('checking');
   try {
     scanData = await api('/api/scan');
     adSel = new Set(scanData.candidates.filter(c => c.kind === 'ok' && !c.ignored && !c.running).map(c => c.token));
     AD = { status: {}, msg: {} };
     $('adoptBody').hidden = false; $('adoptBanner').innerHTML = '';
     renderAdopt();
-  } catch (e) { alert('Prüfung fehlgeschlagen: ' + e.message); }
-  b.disabled = false; b.textContent = 'Erneut prüfen';
+  } catch (e) { alert(T('checkFailed') + e.message); }
+  b.disabled = false; b.textContent = scanData ? T('rescan') : T('scan');
 }
 function adChip(c) {
-  const st = AD.status[c.token], m = AD.msg[c.token] || '';
-  if (st === 'läuft') return '<span class="chip run"><span class="spin"></span>wird übernommen …</span>';
-  if (st === 'wartet') return '<span class="chip run">wartet</span>';
-  if (st === 'ok') return `<span class="chip ok">✓ ${esc(m || 'übernommen')}</span>`;
-  if (st === 'fehler') return `<span class="chip err">✗ Fehler</span><span class="note">${esc(m)}</span>`;
+  const st = AD.status[c.token], m = AD.msg[c.token] ? T('AD_' + AD.msg[c.token]) : '';
+  if (st === 'running') return `<span class="chip run"><span class="spin"></span>${T('adRunning')}</span>`;
+  if (st === 'waiting') return `<span class="chip run">${T('stWaiting')}</span>`;
+  if (st === 'ok') return `<span class="chip ok">✓ ${esc(m || T('AD_ADOPTED'))}</span>`;
+  if (st === 'error') return `<span class="chip err">${T('stError')}</span><span class="note">${esc(m)}</span>`;
   const [cls, label, note] = KIND[c.kind];
-  return `<span class="chip ${cls}">${label}</span>` + (c.running ? '<span class="note">⚠︎ läuft gerade – vor der Übernahme beenden</span>'
-    : note ? `<span class="note">${note}</span>` : '');
+  return `<span class="chip ${cls}">${T(label)}</span>` + (c.running ? `<span class="note">${T('adIsRunning')}</span>`
+    : note ? `<span class="note">${T(note)}</span>` : '');
 }
 function renderAdopt() {
   if (!scanData) return;
@@ -1318,32 +1668,32 @@ function renderAdopt() {
   $('adRows').innerHTML = vis.map(c => `
     <tr class="${c.kind === 'appstore' ? 'off' : ''}">
       <td class="sel"><input type="checkbox" data-ad="${esc(c.token)}" ${adSel.has(c.token) ? 'checked' : ''} ${c.kind === 'appstore' || busy || AD.status[c.token] === 'ok' ? 'disabled' : ''}></td>
-      <td class="prod"><b>${esc(c.app.replace(/\.app$/, ''))}</b><span>${esc(c.desc)}</span></td>
+      <td class="prod"><b>${esc(appName(c.app))}</b><span>${esc(c.desc)}</span></td>
       <td class="cmd"><code>${esc(c.token)}</code></td>
       <td class="status keep">${adChip(c)}</td>
       <td class="tools keep">${c.kind === 'appstore' || AD.status[c.token] === 'ok' ? '' :
-        `<button class="icon" data-ign="${esc(c.token)}" title="Nicht mehr vorschlagen" ${busy ? 'disabled' : ''}>Ausblenden</button>`}</td>
-    </tr>`).join('') || '<tr><td colspan="5" style="padding:20px;text-align:center;color:var(--muted)">Keine weiteren Programme gefunden, die Homebrew übernehmen kann. 🎉</td></tr>';
+        `<button class="icon" data-ign="${esc(c.token)}" title="${esc(T('hideTip'))}" ${busy ? 'disabled' : ''}>${T('hide')}</button>`}</td>
+    </tr>`).join('') || `<tr><td colspan="5" style="padding:20px;text-align:center;color:var(--muted)">${T('noCandidates')}</td></tr>`;
   const selectable = vis.filter(c => c.kind !== 'appstore' && AD.status[c.token] !== 'ok');
   const n = selectable.filter(c => adSel.has(c.token)).length;
   $('adSelAll').checked = n > 0 && n === selectable.length;
   $('adSelAll').indeterminate = n > 0 && n < selectable.length;
   $('adSelAll').disabled = busy || !selectable.length;
   $('btnAdopt').disabled = busy || !n;
-  $('btnAdopt').textContent = adoptTimer ? 'Übernahme läuft …' : `Ausgewählte übernehmen (${n})`;
+  $('btnAdopt').textContent = adoptTimer ? T('adopting') : T('adoptSel', n);
   $('btnScan').disabled = busy;
 
   const nl = scanData.notListed;
   let h = '';
-  if (nl.length) h += `<div class="nl"><span>Schon über Homebrew installiert, aber nicht in deiner Update-Liste:
+  if (nl.length) h += `<div class="nl"><span>${T('notListed')}
       ${nl.map(x => `<code title="${esc(x.desc)}">${esc(x.name || x.token)}</code>`).join(' ')}</span>
-      <button id="btnAddNl" ${busy ? 'disabled' : ''}>Zur Update-Liste hinzufügen</button></div>`;
-  if (!scanData.formulaListed) h += `<div class="nl"><span>Kommandozeilen-Programme (<code>brew install …</code>) werden noch nicht aktualisiert.</span>
-      <button id="btnAddFormula" ${busy ? 'disabled' : ''}>„brew upgrade --formula“ hinzufügen</button></div>`;
+      <button id="btnAddNl" ${busy ? 'disabled' : ''}>${T('addToList')}</button></div>`;
+  if (!scanData.formulaListed) h += `<div class="nl"><span>${T('noFormula')}</span>
+      <button id="btnAddFormula" ${busy ? 'disabled' : ''}>${T('addFormula')}</button></div>`;
   $('notListed').innerHTML = h;
   $('ignoredBox').hidden = !ign.length;
-  $('ignoredList').innerHTML = ign.map(c => `<div class="ig"><span>${esc(c.app.replace(/\.app$/, ''))} <code>${esc(c.token)}</code></span>
-      <button class="icon" data-unign="${esc(c.token)}">wieder anzeigen</button></div>`).join('');
+  $('ignoredList').innerHTML = ign.map(c => `<div class="ig"><span>${esc(appName(c.app))} <code>${esc(c.token)}</code></span>
+      <button class="icon" data-unign="${esc(c.token)}">${T('unhide')}</button></div>`).join('');
 }
 $('btnScan').onclick = doScan;
 $('adRows').addEventListener('change', e => {
@@ -1364,26 +1714,26 @@ $('adoptCard').addEventListener('click', async e => {
   }
   if (e.target.id === 'btnAddNl') {
     try { S = await api('/api/addentries', { items: scanData.notListed }); scanData.notListed = [];
-          S.entries.forEach((x, i) => x.enabled && selected.add(i)); render(); renderAdopt(); toast('Zur Update-Liste hinzugefügt'); }
+          S.entries.forEach((x, i) => x.enabled && selected.add(i)); render(); renderAdopt(); toast(T('added')); }
     catch (x) { alert(x.message); }
   }
   if (e.target.id === 'btnAddFormula') {
-    try { S = await api('/api/addentries', { items: [{ name: 'Homebrew-Programme', desc: 'Alle Kommandozeilen-Programme', cmd: 'brew upgrade --formula' }] });
-          scanData.formulaListed = true; S.entries.forEach((x, i) => x.enabled && selected.add(i)); render(); renderAdopt(); toast('Hinzugefügt'); }
+    try { S = await api('/api/addentries', { items: [{ name: T('formulaName'), desc: T('formulaDesc'), cmd: 'brew upgrade --formula' }] });
+          scanData.formulaListed = true; S.entries.forEach((x, i) => x.enabled && selected.add(i)); render(); renderAdopt(); toast(T('added')); }
     catch (x) { alert(x.message); }
   }
 });
 $('btnAdopt').onclick = async () => {
   const items = scanData.candidates.filter(c => adSel.has(c.token) && !c.ignored && c.kind !== 'appstore' && AD.status[c.token] !== 'ok');
-  const running = items.filter(c => c.running).map(c => c.app.replace(/\.app$/, ''));
-  if (running.length && !confirm(`Bitte zuerst beenden: ${running.join(', ')}\n\nTrotzdem fortfahren? (Laufende Programme werden übersprungen.)`)) return;
-  const pk = items.filter(c => c.kind === 'pkg').map(c => c.app.replace(/\.app$/, ''));
-  if (pk.length && !confirm(`${pk.join(', ')} ${pk.length > 1 ? 'werden' : 'wird'} über ein Installationspaket neu installiert. Fortfahren?`)) return;
+  const running = items.filter(c => c.running).map(c => appName(c.app));
+  if (running.length && !confirm(T('confirmRunning', running.join(', ')))) return;
+  const pk = items.filter(c => c.kind === 'pkg').map(c => appName(c.app));
+  if (pk.length && !confirm(T('confirmPkg', pk.join(', ')))) return;
   try {
-    await api('/api/adopt', { items: items.map(c => ({ token: c.token, app: c.app, name: c.app.replace(/\.app$/, ''), desc: c.desc })),
+    await api('/api/adopt', { items: items.map(c => ({ token: c.token, app: c.app, name: appName(c.app), desc: c.desc })),
                               force: $('adForce').checked });
-    AD = { status: Object.fromEntries(items.map(c => [c.token, 'wartet'])), msg: {} };
-    $('adoptBanner').innerHTML = '<div class="banner info">Übernahme läuft. Falls nötig, fragt ein Fenster nach deinem Mac-Passwort.</div>';
+    AD = { status: Object.fromEntries(items.map(c => [c.token, 'waiting'])), msg: {} };
+    $('adoptBanner').innerHTML = `<div class="banner info">${T('bannerAdopting')}</div>`;
     adoptTimer = setInterval(pollAdopt, 1000); renderAdopt(); render();
   } catch (e) { alert(e.message); }
 };
@@ -1393,16 +1743,20 @@ async function pollAdopt() {
     AD = r; setLog(r.log); renderAdopt();
     if (!r.running) {
       clearInterval(adoptTimer); adoptTimer = null;
-      const v = Object.values(r.status), ok = v.filter(x => x === 'ok').length, bad = v.filter(x => x === 'fehler').length;
-      $('adoptBanner').innerHTML = bad ? `<div class="banner err">${ok} übernommen, ${bad} nicht möglich – Gründe stehen in der Spalte „Hinweis“.</div>`
-        : `<div class="banner ok">Fertig: ${ok} Programm${ok === 1 ? '' : 'e'} übernommen und in die Update-Liste eingetragen.</div>`;
+      const v = Object.values(r.status), ok = v.filter(x => x === 'ok').length, bad = v.filter(x => x === 'error').length;
+      $('adoptBanner').innerHTML = bad ? `<div class="banner err">${T('adoptSomeFail', ok, bad)}</div>`
+        : `<div class="banner ok">${T('adoptAllOk', ok)}</div>`;
       const st = await api('/api/state'); S = st; S.entries.forEach((x, i) => x.enabled && selected.add(i));
       render(); renderAdopt();
     }
   } catch (e) {}
 }
 
-// --- Ereignisse
+// --- events
+$('lang').addEventListener('change', async e => {
+  setLang(e.target.value);
+  try { await api('/api/settings', { lang: LANG }); } catch (x) { alert(x.message); }
+});
 $('rows').addEventListener('click', e => {
   const t = e.target.closest('[data-up],[data-down],[data-edit],[data-del]'); if (!t) return;
   const list = S.entries.map(x => ({ ...x }));
@@ -1410,7 +1764,7 @@ $('rows').addEventListener('click', e => {
   if (t.dataset.down) { const i = +t.dataset.down; [list[i + 1], list[i]] = [list[i], list[i + 1]]; swapSel(i, i + 1); saveEntries(list); }
   if (t.dataset.edit) openDialog(+t.dataset.edit);
   if (t.dataset.del) { const i = +t.dataset.del;
-    if (confirm(`„${list[i].product}“ aus der Liste entfernen?\n(Das Programm selbst bleibt installiert.)`)) {
+    if (confirm(T('confirmDel', list[i].product))) {
       list.splice(i, 1); selected = new Set([...selected].filter(x => x !== i).map(x => x > i ? x - 1 : x)); saveEntries(list); } }
 });
 function swapSel(a, b) { const A = selected.has(a), B = selected.has(b); selected.delete(a); selected.delete(b); if (A) selected.add(b); if (B) selected.add(a); }
@@ -1427,23 +1781,23 @@ $('btnRunSel').onclick = () => run(S.entries.map((e, i) => i).filter(i => S.entr
 $('btnRunAll').onclick = () => run(S.entries.map((e, i) => e.enabled ? i : -1).filter(i => i >= 0));
 $('btnCheck').onclick = () => checkOutdated(false);
 $('btnLog').onclick = () => api('/api/openlog', {}).catch(e => alert(e.message));
-$('btnEditConf').onclick = () => { api('/api/editconf', {}).then(() => toast('Liste in TextEdit geöffnet – nach dem Speichern hier neu laden (⌘R)')); };
+$('btnEditConf').onclick = () => { api('/api/editconf', {}).then(() => toast(T('toastTextEdit'))); };
 $('btnQuit').onclick = () => window.close();
 
-// Zeitplan
+// schedule
 ['schOn', 'schDay', 'schTime'].forEach(id => $(id).addEventListener('input', () => { schedDirty = true; $('btnSched').disabled = false; render(); }));
 $('btnSched').onclick = async () => {
   const [h, m] = ($('schTime').value || '10:00').split(':').map(Number);
   try {
     S = await api('/api/schedule', { enabled: $('schOn').checked, weekday: +$('schDay').value, hour: h, minute: m });
-    schedDirty = false; render(); toast('Zeitplan gespeichert');
+    schedDirty = false; render(); toast(T('toastSched'));
   } catch (e) { alert(e.message); }
 };
 
-// Eintrag-Dialog
+// entry dialog
 function openDialog(i) {
   editIdx = i; const e = i == null ? { product: '', desc: '', cmd: '' } : S.entries[i];
-  $('dlgTitle').textContent = i == null ? 'Eintrag hinzufügen' : 'Eintrag bearbeiten';
+  $('dlgTitle').textContent = i == null ? T('dlgAdd') : T('dlgEdit');
   $('fProd').value = e.product; $('fDesc').value = e.desc; $('fCmd').value = e.cmd;
   $('dlg').showModal(); $('fProd').focus();
 }
@@ -1463,11 +1817,13 @@ $('dlgForm').addEventListener('submit', ev => {
   saveEntries(list);
 });
 
-// Verbindung regelmäßig prüfen (z. B. nach dem Ruhezustand)
+// check the connection regularly (e.g. after sleep)
 setInterval(() => { if (!pollTimer && !isOffline) api('/api/ping').catch(() => {}); }, 30000);
 window.addEventListener('focus', () => { if (!pollTimer && !schedDirty) load().catch(() => {}); });
 
-load().catch(e => { document.body.innerHTML = `<div class="bye"><h2>Keine Verbindung</h2>${esc(e.message)}<br>Bitte den Updater über das Symbol auf dem Schreibtisch neu öffnen.</div>`; });
+LANG = (navigator.language || 'en').slice(0, 2); if (!I18N[LANG]) LANG = 'en';
+applyStatic();
+load().catch(e => { document.body.innerHTML = `<div class="bye"><h2>${T('noConn')}</h2>${esc(e.message)}<br>${T('noConnHint')}</div>`; });
 </script>
 </body>
 </html>
@@ -2801,6 +3157,7 @@ JUqUKFGiRIkSJUqUKFGiRIkSJUqUKFGiRIkSJUqUKFGiHJD8/0/ogIZHdgunAAAAAElFTkSuQmCC
 __ICON__
 
 chmod +x "$UPD_DIR/updater.sh" "$UPD_DIR/askpass.sh" "$UPD_DIR/adopt.sh"
+"$PY" "$UPD_DIR/gui/gui.py" --set-lang "$UPD_LANG"
 
 # ------------------------------------------------------------------ Updater.app
 rm -rf "$APP"
@@ -2825,7 +3182,7 @@ __INFO__
 
 cat > "$APP/Contents/MacOS/Updater" <<__LAUNCHER__
 #!/bin/bash
-# Startet die Updater-Oberfläche (falls nötig) und öffnet das Fenster.
+# Starts the Updater service if needed and opens the window.
 __LAUNCHER__
 cat >> "$APP/Contents/MacOS/Updater" <<'__LAUNCHER__'
 UPD="$HOME/Updater"; STATE="$UPD/.gui"
@@ -2847,20 +3204,26 @@ ping() {
 }
 
 if ! ping; then
-  # Hintergrunddienst (neu) starten
+  # (re)start the background service
   launchctl kickstart -k "gui/$(id -u)/de.local.updater.gui" >/dev/null 2>&1 \
     || launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/de.local.updater.gui.plist" >/dev/null 2>&1
   for i in $(seq 1 50); do sleep 0.2; ping && break; done
 fi
 if ! ping; then
-  osascript -e 'display alert "Updater" message "Die Oberfläche konnte nicht gestartet werden. Details stehen in ~/Library/Logs/Updater-gui.log"' >/dev/null 2>&1
+  L="$(sed -n 's/.*"lang"[[:space:]]*:[[:space:]]*"\([a-z]*\)".*/\1/p' "$UPD/settings.json" 2>/dev/null)"
+  case "$L" in
+    de) MSG="Das Fenster konnte nicht geöffnet werden. Details: ~/Library/Logs/Updater-gui.log" ;;
+    fr) MSG="La fenêtre n’a pas pu être ouverte. Détails : ~/Library/Logs/Updater-gui.log" ;;
+    *)  MSG="The window could not be opened. Details: ~/Library/Logs/Updater-gui.log" ;;
+  esac
+  osascript -e 'on run argv' -e 'display alert "Updater" message (item 1 of argv)' -e 'end run' "$MSG" >/dev/null 2>&1
   exit 1
 fi
 open_window "http://127.0.0.1:$port/?t=$token"
 __LAUNCHER__
 chmod +x "$APP/Contents/MacOS/Updater"
 
-# App-Symbol erzeugen
+# create the app icon
 ICONSET="$(mktemp -d)/AppIcon.iconset"
 mkdir -p "$ICONSET"
 if base64 -D -i "$UPD_DIR/gui/icon.b64" -o "$UPD_DIR/gui/icon.png" 2>/dev/null \
@@ -2870,18 +3233,18 @@ if base64 -D -i "$UPD_DIR/gui/icon.b64" -o "$UPD_DIR/gui/icon.png" 2>/dev/null \
     [ $s -lt 512 ] && sips -z $((s*2)) $((s*2)) "$UPD_DIR/gui/icon.png" --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null 2>&1 || true
   done
   iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns" >/dev/null 2>&1 \
-    || echo "Hinweis: App-Symbol konnte nicht erzeugt werden (die App funktioniert trotzdem)."
+    || m noicon
 fi
 rm -rf "$(dirname "$ICONSET")" "$UPD_DIR/gui/icon.b64"
 /usr/bin/xattr -cr "$APP" >/dev/null 2>&1 || true
 touch "$APP"
-echo "App installiert: $APP"
+m app "$APP"
 
-# Verknüpfung auf dem Schreibtisch
+# desktop shortcut
 ln -sfn "$APP" "$LINK"
-echo "Verknüpfung auf dem Schreibtisch: Updater"
+m link
 
-# --------------------------------------------- Hintergrunddienst der Oberfläche
+# ------------------------------------------- background service for the window
 cat > "$GUI_PLIST" <<__GUIPLIST__
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -2905,14 +3268,14 @@ for i in 1 2 3 4 5; do
   launchctl bootstrap "gui/$(id -u)" "$GUI_PLIST" 2>/dev/null && break
   sleep 0.5
 done
-echo "Hintergrunddienst der Oberfläche gestartet."
+m service
 
-# --------------------------------------------------------- wöchentlicher Lauf
-# Vorhandene Einstellung bleibt erhalten; bei Erstinstallation: Montag 10:00 Uhr
+# ---------------------------------------------------------------- weekly run
+# keep an existing schedule; on first install: Monday 10:00
 if [ ! -f "$UPD_DIR/schedule.json" ] && [ ! -f "$PLIST" ]; then
   echo '{"enabled": true, "weekday": 1, "hour": 10, "minute": 0}' > "$UPD_DIR/schedule.json"
 fi
 "$PY" "$UPD_DIR/gui/gui.py" --install-schedule
 
 echo
-echo "Fertig. Doppelklick auf „Updater“ auf dem Schreibtisch öffnet die Oberfläche."
+m done

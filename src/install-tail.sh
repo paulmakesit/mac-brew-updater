@@ -1,4 +1,5 @@
 chmod +x "$UPD_DIR/updater.sh" "$UPD_DIR/askpass.sh" "$UPD_DIR/adopt.sh"
+"$PY" "$UPD_DIR/gui/gui.py" --set-lang "$UPD_LANG"
 
 # ------------------------------------------------------------------ Updater.app
 rm -rf "$APP"
@@ -23,7 +24,7 @@ __INFO__
 
 cat > "$APP/Contents/MacOS/Updater" <<__LAUNCHER__
 #!/bin/bash
-# Startet die Updater-Oberfläche (falls nötig) und öffnet das Fenster.
+# Starts the Updater service if needed and opens the window.
 __LAUNCHER__
 cat >> "$APP/Contents/MacOS/Updater" <<'__LAUNCHER__'
 UPD="$HOME/Updater"; STATE="$UPD/.gui"
@@ -45,20 +46,26 @@ ping() {
 }
 
 if ! ping; then
-  # Hintergrunddienst (neu) starten
+  # (re)start the background service
   launchctl kickstart -k "gui/$(id -u)/de.local.updater.gui" >/dev/null 2>&1 \
     || launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/de.local.updater.gui.plist" >/dev/null 2>&1
   for i in $(seq 1 50); do sleep 0.2; ping && break; done
 fi
 if ! ping; then
-  osascript -e 'display alert "Updater" message "Die Oberfläche konnte nicht gestartet werden. Details stehen in ~/Library/Logs/Updater-gui.log"' >/dev/null 2>&1
+  L="$(sed -n 's/.*"lang"[[:space:]]*:[[:space:]]*"\([a-z]*\)".*/\1/p' "$UPD/settings.json" 2>/dev/null)"
+  case "$L" in
+    de) MSG="Das Fenster konnte nicht geöffnet werden. Details: ~/Library/Logs/Updater-gui.log" ;;
+    fr) MSG="La fenêtre n’a pas pu être ouverte. Détails : ~/Library/Logs/Updater-gui.log" ;;
+    *)  MSG="The window could not be opened. Details: ~/Library/Logs/Updater-gui.log" ;;
+  esac
+  osascript -e 'on run argv' -e 'display alert "Updater" message (item 1 of argv)' -e 'end run' "$MSG" >/dev/null 2>&1
   exit 1
 fi
 open_window "http://127.0.0.1:$port/?t=$token"
 __LAUNCHER__
 chmod +x "$APP/Contents/MacOS/Updater"
 
-# App-Symbol erzeugen
+# create the app icon
 ICONSET="$(mktemp -d)/AppIcon.iconset"
 mkdir -p "$ICONSET"
 if base64 -D -i "$UPD_DIR/gui/icon.b64" -o "$UPD_DIR/gui/icon.png" 2>/dev/null \
@@ -68,18 +75,18 @@ if base64 -D -i "$UPD_DIR/gui/icon.b64" -o "$UPD_DIR/gui/icon.png" 2>/dev/null \
     [ $s -lt 512 ] && sips -z $((s*2)) $((s*2)) "$UPD_DIR/gui/icon.png" --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null 2>&1 || true
   done
   iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns" >/dev/null 2>&1 \
-    || echo "Hinweis: App-Symbol konnte nicht erzeugt werden (die App funktioniert trotzdem)."
+    || m noicon
 fi
 rm -rf "$(dirname "$ICONSET")" "$UPD_DIR/gui/icon.b64"
 /usr/bin/xattr -cr "$APP" >/dev/null 2>&1 || true
 touch "$APP"
-echo "App installiert: $APP"
+m app "$APP"
 
-# Verknüpfung auf dem Schreibtisch
+# desktop shortcut
 ln -sfn "$APP" "$LINK"
-echo "Verknüpfung auf dem Schreibtisch: Updater"
+m link
 
-# --------------------------------------------- Hintergrunddienst der Oberfläche
+# ------------------------------------------- background service for the window
 cat > "$GUI_PLIST" <<__GUIPLIST__
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -103,14 +110,14 @@ for i in 1 2 3 4 5; do
   launchctl bootstrap "gui/$(id -u)" "$GUI_PLIST" 2>/dev/null && break
   sleep 0.5
 done
-echo "Hintergrunddienst der Oberfläche gestartet."
+m service
 
-# --------------------------------------------------------- wöchentlicher Lauf
-# Vorhandene Einstellung bleibt erhalten; bei Erstinstallation: Montag 10:00 Uhr
+# ---------------------------------------------------------------- weekly run
+# keep an existing schedule; on first install: Monday 10:00
 if [ ! -f "$UPD_DIR/schedule.json" ] && [ ! -f "$PLIST" ]; then
   echo '{"enabled": true, "weekday": 1, "hour": 10, "minute": 0}' > "$UPD_DIR/schedule.json"
 fi
 "$PY" "$UPD_DIR/gui/gui.py" --install-schedule
 
 echo
-echo "Fertig. Doppelklick auf „Updater“ auf dem Schreibtisch öffnet die Oberfläche."
+m done

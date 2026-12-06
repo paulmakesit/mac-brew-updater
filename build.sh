@@ -1,5 +1,5 @@
 #!/bin/bash
-# Baut install.sh aus den Dateien in src/ (alles in einer Datei zum Weitergeben).
+# Builds install.sh from the files in src/ (everything in one file to share).
 set -e
 cd "$(dirname "$0")"
 ICON="${ICON:-assets/icon.png}"
@@ -14,7 +14,7 @@ emit() { # emit <zieldatei-ausdruck> <quelldatei> <delimiter>
 {
 cat src/install-head.sh
 echo
-echo '# ------------------------------------------------------------- Programmdateien'
+echo '# ---------------------------------------------------------------- program files'
 emit '"$UPD_DIR/updater.sh"' src/updater.sh __UPDATER_SH__
 emit '"$UPD_DIR/askpass.sh"' src/askpass.sh __ASKPASS_SH__
 emit '"$UPD_DIR/adopt.sh"' src/adopt.sh __ADOPT_SH__
@@ -28,4 +28,4 @@ cat src/install-tail.sh
 } > "$OUT"
 chmod +x "$OUT"
 bash -n "$OUT"
-echo "gebaut: $OUT ($(wc -c < "$OUT") Bytes)"
+echo "built: $OUT ($(wc -c < "$OUT") bytes)"
