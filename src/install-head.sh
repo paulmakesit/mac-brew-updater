@@ -138,23 +138,26 @@ if [ ! -f "$UPD_DIR/updates.conf" ]; then
         H3="Zeilen, die mit # beginnen, sind deaktiviert."
         E1="Homebrew            | Paketlisten von Homebrew aktualisieren    | brew update"
         E2="Homebrew-Programme  | Alle Kommandozeilen-Programme             | brew upgrade --formula"
+        E4="Homebrew-Apps       | Alle übrigen Homebrew-Apps                | brew upgrade --cask"
         E3="Homebrew            | Alte Versionen und Downloads aufräumen    | brew cleanup" ;;
     fr) H1="Updater – votre liste de mises à jour (modifiable aussi dans la fenêtre)"
         H2="Format par ligne :   Produit | Ce que ça fait | Commande"
         H3="Les lignes commençant par # sont désactivées."
         E1="Homebrew            | Mettre à jour les listes de Homebrew      | brew update"
         E2="Outils Homebrew     | Tous les outils en ligne de commande      | brew upgrade --formula"
+        E4="Applications Homebrew | Toutes les autres applications Homebrew | brew upgrade --cask"
         E3="Homebrew            | Supprimer anciennes versions et fichiers  | brew cleanup" ;;
     *)  H1="Updater – your update list (can also be edited in the window)"
         H2="Format per line:   Product | What it does | Command"
         H3="Lines starting with # are disabled."
         E1="Homebrew            | Update Homebrew package lists             | brew update"
         E2="Homebrew tools      | All command-line tools                    | brew upgrade --formula"
+        E4="Homebrew apps       | All other Homebrew apps                   | brew upgrade --cask"
         E3="Homebrew            | Remove old versions and downloads         | brew cleanup" ;;
   esac
-  printf '# %s\n#  %s\n#  %s\n#  %s\n# %s\n\n%s\n%s\n%s\n' \
+  printf '# %s\n#  %s\n#  %s\n#  %s\n# %s\n\n%s\n%s\n%s\n%s\n' \
     "=====================================================================" "$H1" "$H2" "$H3" \
-    "=====================================================================" "$E1" "$E2" "$E3" > "$UPD_DIR/updates.conf"
+    "=====================================================================" "$E1" "$E2" "$E4" "$E3" > "$UPD_DIR/updates.conf"
   m newlist "$UPD_DIR/updates.conf"
   m tip
 else

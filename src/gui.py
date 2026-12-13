@@ -94,6 +94,12 @@ MSG = {
                       "Les lignes commençant par # sont désactivées."]},
     "next": {"de": "Nächster automatischer Lauf: {}", "en": "Next automatic run: {}",
              "fr": "Prochaine exécution automatique : {}"},
+    "catchName": {"de": "Homebrew-Apps", "en": "Homebrew apps", "fr": "Applications Homebrew"},
+    "catchDesc": {"de": "Alle übrigen Homebrew-Apps", "en": "All other Homebrew apps",
+                  "fr": "Toutes les autres applications Homebrew"},
+    "catchAdded": {"de": "Neuer Eintrag in deiner Liste: „brew upgrade --cask“ (alle übrigen Homebrew-Apps).",
+                   "en": "New entry in your list: “brew upgrade --cask” (all other Homebrew apps).",
+                   "fr": "Nouvelle entrée dans votre liste : « brew upgrade --cask » (toutes les autres applications Homebrew)."},
     "off": {"de": "Automatischer Lauf ist ausgeschaltet.", "en": "Automatic run is turned off.",
             "fr": "L’exécution automatique est désactivée."},
 }
@@ -110,18 +116,26 @@ def get_lang():
     return "en"
 
 
-def set_lang(lang):
-    if lang not in LANGS:
-        raise ValueError(lang)
-    data = {}
+def load_settings():
     try:
         with open(SETTINGS) as f:
             data = json.load(f)
+        return data if isinstance(data, dict) else {}
     except Exception:
-        pass
-    data["lang"] = lang
+        return {}
+
+
+def save_settings(data):
     with open(SETTINGS, "w") as f:
         json.dump(data, f)
+
+
+def set_lang(lang):
+    if lang not in LANGS:
+        raise ValueError(lang)
+    data = load_settings()
+    data["lang"] = lang
+    save_settings(data)
 
 
 def M(key):
@@ -257,7 +271,7 @@ RUN_LOCK = threading.Lock()
 
 def start_run(ids):
     with RUN_LOCK:
-        if RUN["running"] or ADOPT["running"]:
+        if RUN["running"] or ADOPT["running"] or DOCTOR["running"]:
             raise UserError(M("busy"))
         entries = load_entries()
         pos, mapping = 0, {}
@@ -345,6 +359,7 @@ def outdated():
         "casks": {c["name"]: {"installed": ver(c.get("installed_versions")), "current": ver(c.get("current_version"))}
                   for c in data.get("casks", [])},
         "checked": int(time.time()),
+        "notListed": [x for x in not_listed() if x["token"] not in set(load_settings().get("nlDismissed", []))],
     }
 
 
@@ -449,11 +464,9 @@ def scan():
         candidates.append(dict(info, app=app, kind=kind, ignored=info["token"] in ignore,
                                running=f"/{app}/Contents/MacOS/" in procs))
 
-    listed = {e["cmd"].split()[-1] for e in load_entries() if e["cmd"].startswith("brew upgrade --cask ")}
-    not_listed = [dict(by_token.get(t, {"token": t, "name": t, "desc": ""}), token=t)
-                  for t in installed_tokens if t not in listed]
     formula_listed = any(e["cmd"].startswith("brew upgrade") and "--cask" not in e["cmd"] for e in load_entries())
-    return {"candidates": candidates, "notListed": not_listed, "formulaListed": formula_listed}
+    return {"candidates": candidates, "notListed": not_listed(installed_tokens, by_token),
+            "formulaListed": formula_listed}
 
 
 def add_entries(items):
@@ -475,6 +488,87 @@ def add_entries(items):
     entries[pos:pos] = new
     save_entries(entries)
     return len(new)
+
+
+CATCH_ALL = ("brew upgrade --cask", "brew upgrade")
+
+
+def migrate():
+    """One-time additions to an existing list. Each step runs only once, so an
+    entry the user deleted on purpose does not come back."""
+    data = load_settings()
+    done = set(data.get("migrations", []))
+    msgs = []
+    if "catchall" not in done and os.path.exists(CONF):
+        entries = load_entries()
+        if not any(e["cmd"].strip() in CATCH_ALL for e in entries):
+            add_entries([{"name": M("catchName"), "desc": M("catchDesc"), "cmd": "brew upgrade --cask"}])
+            msgs.append(M("catchAdded"))
+        done.add("catchall")
+    data["migrations"] = sorted(done)
+    save_settings(data)
+    return msgs
+
+
+# --------------------------------------------- casks missing from the list
+def not_listed(installed_tokens=None, by_token=None):
+    """Installed casks that have no entry of their own in the list."""
+    if installed_tokens is None:
+        installed_tokens = [t for t in subprocess.run(["brew", "list", "--cask", "-1"], capture_output=True,
+                                                      text=True).stdout.split() if t]
+    listed = {e["cmd"].split()[-1] for e in load_entries() if e["cmd"].startswith("brew upgrade --cask ")}
+    if by_token is None:
+        by_token = {}
+        try:
+            cache = subprocess.run(["brew", "--cache"], capture_output=True, text=True).stdout.strip()
+            path = os.path.join(cache, "api", "cask.jws.json")
+            if os.path.exists(path):
+                wanted = set(installed_tokens) - listed
+                with open(path, encoding="utf-8") as f:
+                    data = json.load(f)
+                payload = data.get("payload", data) if isinstance(data, dict) else data
+                for c in (json.loads(payload) if isinstance(payload, str) else payload):
+                    if c.get("token") in wanted:
+                        by_token[c["token"]] = {"token": c["token"], "name": (c.get("name") or [c["token"]])[0],
+                                                "desc": c.get("desc") or ""}
+        except Exception:
+            pass
+    return [dict(by_token.get(t, {"token": t, "name": t, "desc": ""}), token=t)
+            for t in installed_tokens if t not in listed]
+
+
+# ----------------------------------------------------- health check (doctor)
+DOCTOR = {"running": False, "rc": None, "warnings": 0, "output": "", "finished": None}
+
+
+def _log(text):
+    stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    os.makedirs(os.path.dirname(LOG), exist_ok=True)
+    with open(LOG, "a", encoding="utf-8") as f:
+        for line in text.splitlines() or [""]:
+            f.write(f"{stamp}  {line}\n")
+
+
+def start_doctor():
+    with RUN_LOCK:
+        if RUN["running"] or ADOPT["running"] or DOCTOR["running"]:
+            raise UserError(M("busy"))
+        DOCTOR.update(running=True, rc=None, warnings=0, output="", finished=None)
+    threading.Thread(target=_doctor, daemon=True).start()
+
+
+def _doctor():
+    try:
+        r = subprocess.run(["brew", "doctor"], capture_output=True, text=True, timeout=600)
+        out = ((r.stdout or "") + (r.stderr or "")).strip()
+        rc = r.returncode
+    except Exception as e:  # brew missing, timeout …
+        out, rc = str(e), 1
+    warnings = len(re.findall(r"^Warning:", out, re.M))
+    if rc and not warnings:
+        warnings = 1
+    _log("===== brew doctor =====\n" + out + f"\n===== brew doctor: {warnings} =====")
+    DOCTOR.update(running=False, rc=rc, warnings=warnings, output=out, finished=time.time())
 
 
 def start_adopt(items, force):
@@ -575,6 +669,8 @@ class Handler(BaseHTTPRequestHandler):
             out = {k: ADOPT[k] for k in ("running", "keys", "status", "msg", "added")}
             out["log"] = read_log(ADOPT["log_offset"]) if ADOPT["started"] else ""
             return self._send(200, out)
+        if u.path == "/api/doctor":
+            return self._send(200, DOCTOR)
         if u.path == "/api/log":
             return self._send(200, {"log": read_log()})
         if u.path == "/api/outdated":
@@ -617,6 +713,14 @@ class Handler(BaseHTTPRequestHandler):
                     raise UserError(M("locked"))
                 add_entries(body.get("items", []))
                 return self._send(200, self._state())
+            if path == "/api/doctor":
+                start_doctor()
+                return self._send(200, {"ok": True})
+            if path == "/api/nldismiss":
+                data = load_settings()
+                data["nlDismissed"] = sorted(set(data.get("nlDismissed", [])) | {str(t) for t in body.get("tokens", [])})
+                save_settings(data)
+                return self._send(200, {"ok": True})
             if path == "/api/ignore":
                 ig = load_ignore()
                 (ig.add if body.get("ignore", True) else ig.discard)(str(body.get("token", "")))
@@ -665,6 +769,9 @@ def main():
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--set-lang"]:          # from the installer: set language
         set_lang(sys.argv[2])
+    elif sys.argv[1:] == ["--migrate"]:             # from the installer: one-time list additions
+        for msg in migrate():
+            print(msg)
     elif sys.argv[1:] == ["--install-schedule"]:   # from the installer: (re)create schedule
         nxt = next_run(apply_schedule(load_schedule()))
         if nxt:

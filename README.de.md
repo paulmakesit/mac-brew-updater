@@ -50,9 +50,11 @@ Einige aktualisieren sich selbst, andere nie. Wer alles aktuell halten will, kli
 
 | | |
 |---|---|
-| **Nach Updates suchen** | Zeigt pro Programm „aktuell“ oder „Update: 3.0.6 → 3.0.8“. |
+| **Nach Updates suchen** | Zeigt pro Programm „aktuell“ oder „Update: 3.0.6 → 3.0.8“ – und weist auf Homebrew-Apps hin, die noch nicht in deiner Liste stehen. Ein Klick nimmt sie auf. |
 | **Ausgewählte / Alle aktualisieren** | Mit Live-Status pro Zeile und Protokoll. Braucht ein Update Administratorrechte, erscheint der normale macOS-Passwortdialog. |
-| **Liste bearbeiten** | Einträge hinzufügen, deaktivieren, sortieren, löschen – oder einfach die Textdatei bearbeiten. Vorlagen für Homebrew-Apps, Kommandozeilen-Programme und den App Store (`mas`). |
+| **Liste bearbeiten** | Einträge hinzufügen, deaktivieren, sortieren, löschen – oder einfach die Textdatei bearbeiten. Vorlagen für Homebrew-Apps, Kommandozeilen-Programme, „Alles auf einmal“ (`brew upgrade`) und den App Store (`mas`). |
+| **Nichts geht verloren** | Ein Sammeleintrag (`brew upgrade --cask`) aktualisiert auch jede Homebrew-App, die keine eigene Zeile hat. |
+| **Gesundheitscheck** | Ein Klick führt `brew doctor` aus und zeigt, ob Homebrew richtig eingerichtet ist. Nur eine Prüfung – es wird nichts verändert. |
 | **Programme zu Homebrew überführen** | Durchsucht `/Applications` und gleicht mit dem Homebrew-Katalog ab. Markiert, was **empfohlen** ist, was sich **selbst aktualisiert**, was ein **Installationspaket** ist und was aus dem **App Store** kommt. Laufende Programme werden erkannt und nicht angefasst. |
 | **Automatischer Lauf** | Wochentag und Uhrzeit im Fenster einstellen. Läuft über `launchd`, also auch ohne offenes Fenster. Bei Erfolg eine Mitteilung, bei Fehlern ein Dialog. |
 | **Sprachen** | Deutsch, English, Français. Der Installer übernimmt die Sprache deines Macs; oben im Fenster lässt sie sich umschalten. |
@@ -105,6 +107,7 @@ Die Update-Liste ist eine einfache Textdatei:
 Homebrew            | Paketlisten von Homebrew aktualisieren    | brew update
 Homebrew-Programme  | Alle Kommandozeilen-Programme             | brew upgrade --formula
 iTerm2              | Terminal                                  | brew upgrade --cask iterm2
+Homebrew-Apps       | Alle übrigen Homebrew-Apps                | brew upgrade --cask
 # App Store         | App-Store-Apps (benötigt mas)             | mas upgrade
 Homebrew            | Alte Versionen und Downloads aufräumen    | brew cleanup
 ```

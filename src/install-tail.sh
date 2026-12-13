@@ -1,5 +1,6 @@
 chmod +x "$UPD_DIR/updater.sh" "$UPD_DIR/askpass.sh" "$UPD_DIR/adopt.sh"
 "$PY" "$UPD_DIR/gui/gui.py" --set-lang "$UPD_LANG"
+"$PY" "$UPD_DIR/gui/gui.py" --migrate
 
 # ------------------------------------------------------------------ Updater.app
 rm -rf "$APP"

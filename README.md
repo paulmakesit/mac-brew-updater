@@ -50,9 +50,11 @@ dialogs – or typing Homebrew commands into Terminal.
 
 | | |
 |---|---|
-| **Check for updates** | Shows “up to date” or “Update: 3.0.6 → 3.0.8” for every app. |
+| **Check for updates** | Shows “up to date” or “Update: 3.0.6 → 3.0.8” for every app – and points out Homebrew apps that are not in your list yet, so you can add them with one click. |
 | **Update selected / all** | Live status per line plus a log. If an update needs administrator rights, the normal macOS password dialog appears. |
-| **Edit the list** | Add, disable, reorder and delete entries – or simply edit the text file. Templates for Homebrew apps, command-line tools and the App Store (`mas`). |
+| **Edit the list** | Add, disable, reorder and delete entries – or simply edit the text file. Templates for Homebrew apps, command-line tools, “everything at once” (`brew upgrade`) and the App Store (`mas`). |
+| **Nothing slips through** | A catch-all entry (`brew upgrade --cask`) also updates every Homebrew app that has no line of its own. |
+| **Health check** | One click runs `brew doctor` and tells you whether Homebrew is set up correctly. Read-only – it changes nothing. |
 | **Move apps to Homebrew** | Scans `/Applications` and compares it with the Homebrew catalog. Marks what is **recommended**, what **updates itself**, what is an **installer package** and what comes from the **App Store**. Running apps are detected and left alone. |
 | **Automatic run** | Choose weekday and time in the window. Runs via `launchd`, even when the window is closed. A notification on success, a dialog on errors. |
 | **Languages** | English, Deutsch, Français. The installer picks your Mac’s language; you can switch at the top of the window. |
@@ -105,6 +107,7 @@ The update list is a plain text file:
 Homebrew            | Update Homebrew package lists             | brew update
 Homebrew tools      | All command-line tools                    | brew upgrade --formula
 iTerm2              | Terminal                                  | brew upgrade --cask iterm2
+Homebrew apps       | All other Homebrew apps                   | brew upgrade --cask
 # App Store         | App Store apps (requires mas)             | mas upgrade
 Homebrew            | Remove old versions and downloads         | brew cleanup
 ```

@@ -138,23 +138,26 @@ if [ ! -f "$UPD_DIR/updates.conf" ]; then
         H3="Zeilen, die mit # beginnen, sind deaktiviert."
         E1="Homebrew            | Paketlisten von Homebrew aktualisieren    | brew update"
         E2="Homebrew-Programme  | Alle Kommandozeilen-Programme             | brew upgrade --formula"
+        E4="Homebrew-Apps       | Alle übrigen Homebrew-Apps                | brew upgrade --cask"
         E3="Homebrew            | Alte Versionen und Downloads aufräumen    | brew cleanup" ;;
     fr) H1="Updater – votre liste de mises à jour (modifiable aussi dans la fenêtre)"
         H2="Format par ligne :   Produit | Ce que ça fait | Commande"
         H3="Les lignes commençant par # sont désactivées."
         E1="Homebrew            | Mettre à jour les listes de Homebrew      | brew update"
         E2="Outils Homebrew     | Tous les outils en ligne de commande      | brew upgrade --formula"
+        E4="Applications Homebrew | Toutes les autres applications Homebrew | brew upgrade --cask"
         E3="Homebrew            | Supprimer anciennes versions et fichiers  | brew cleanup" ;;
     *)  H1="Updater – your update list (can also be edited in the window)"
         H2="Format per line:   Product | What it does | Command"
         H3="Lines starting with # are disabled."
         E1="Homebrew            | Update Homebrew package lists             | brew update"
         E2="Homebrew tools      | All command-line tools                    | brew upgrade --formula"
+        E4="Homebrew apps       | All other Homebrew apps                   | brew upgrade --cask"
         E3="Homebrew            | Remove old versions and downloads         | brew cleanup" ;;
   esac
-  printf '# %s\n#  %s\n#  %s\n#  %s\n# %s\n\n%s\n%s\n%s\n' \
+  printf '# %s\n#  %s\n#  %s\n#  %s\n# %s\n\n%s\n%s\n%s\n%s\n' \
     "=====================================================================" "$H1" "$H2" "$H3" \
-    "=====================================================================" "$E1" "$E2" "$E3" > "$UPD_DIR/updates.conf"
+    "=====================================================================" "$E1" "$E2" "$E4" "$E3" > "$UPD_DIR/updates.conf"
   m newlist "$UPD_DIR/updates.conf"
   m tip
 else
@@ -485,6 +488,12 @@ MSG = {
                       "Les lignes commençant par # sont désactivées."]},
     "next": {"de": "Nächster automatischer Lauf: {}", "en": "Next automatic run: {}",
              "fr": "Prochaine exécution automatique : {}"},
+    "catchName": {"de": "Homebrew-Apps", "en": "Homebrew apps", "fr": "Applications Homebrew"},
+    "catchDesc": {"de": "Alle übrigen Homebrew-Apps", "en": "All other Homebrew apps",
+                  "fr": "Toutes les autres applications Homebrew"},
+    "catchAdded": {"de": "Neuer Eintrag in deiner Liste: „brew upgrade --cask“ (alle übrigen Homebrew-Apps).",
+                   "en": "New entry in your list: “brew upgrade --cask” (all other Homebrew apps).",
+                   "fr": "Nouvelle entrée dans votre liste : « brew upgrade --cask » (toutes les autres applications Homebrew)."},
     "off": {"de": "Automatischer Lauf ist ausgeschaltet.", "en": "Automatic run is turned off.",
             "fr": "L’exécution automatique est désactivée."},
 }
@@ -501,18 +510,26 @@ def get_lang():
     return "en"
 
 
-def set_lang(lang):
-    if lang not in LANGS:
-        raise ValueError(lang)
-    data = {}
+def load_settings():
     try:
         with open(SETTINGS) as f:
             data = json.load(f)
+        return data if isinstance(data, dict) else {}
     except Exception:
-        pass
-    data["lang"] = lang
+        return {}
+
+
+def save_settings(data):
     with open(SETTINGS, "w") as f:
         json.dump(data, f)
+
+
+def set_lang(lang):
+    if lang not in LANGS:
+        raise ValueError(lang)
+    data = load_settings()
+    data["lang"] = lang
+    save_settings(data)
 
 
 def M(key):
@@ -648,7 +665,7 @@ RUN_LOCK = threading.Lock()
 
 def start_run(ids):
     with RUN_LOCK:
-        if RUN["running"] or ADOPT["running"]:
+        if RUN["running"] or ADOPT["running"] or DOCTOR["running"]:
             raise UserError(M("busy"))
         entries = load_entries()
         pos, mapping = 0, {}
@@ -736,6 +753,7 @@ def outdated():
         "casks": {c["name"]: {"installed": ver(c.get("installed_versions")), "current": ver(c.get("current_version"))}
                   for c in data.get("casks", [])},
         "checked": int(time.time()),
+        "notListed": [x for x in not_listed() if x["token"] not in set(load_settings().get("nlDismissed", []))],
     }
 
 
@@ -840,11 +858,9 @@ def scan():
         candidates.append(dict(info, app=app, kind=kind, ignored=info["token"] in ignore,
                                running=f"/{app}/Contents/MacOS/" in procs))
 
-    listed = {e["cmd"].split()[-1] for e in load_entries() if e["cmd"].startswith("brew upgrade --cask ")}
-    not_listed = [dict(by_token.get(t, {"token": t, "name": t, "desc": ""}), token=t)
-                  for t in installed_tokens if t not in listed]
     formula_listed = any(e["cmd"].startswith("brew upgrade") and "--cask" not in e["cmd"] for e in load_entries())
-    return {"candidates": candidates, "notListed": not_listed, "formulaListed": formula_listed}
+    return {"candidates": candidates, "notListed": not_listed(installed_tokens, by_token),
+            "formulaListed": formula_listed}
 
 
 def add_entries(items):
@@ -866,6 +882,87 @@ def add_entries(items):
     entries[pos:pos] = new
     save_entries(entries)
     return len(new)
+
+
+CATCH_ALL = ("brew upgrade --cask", "brew upgrade")
+
+
+def migrate():
+    """One-time additions to an existing list. Each step runs only once, so an
+    entry the user deleted on purpose does not come back."""
+    data = load_settings()
+    done = set(data.get("migrations", []))
+    msgs = []
+    if "catchall" not in done and os.path.exists(CONF):
+        entries = load_entries()
+        if not any(e["cmd"].strip() in CATCH_ALL for e in entries):
+            add_entries([{"name": M("catchName"), "desc": M("catchDesc"), "cmd": "brew upgrade --cask"}])
+            msgs.append(M("catchAdded"))
+        done.add("catchall")
+    data["migrations"] = sorted(done)
+    save_settings(data)
+    return msgs
+
+
+# --------------------------------------------- casks missing from the list
+def not_listed(installed_tokens=None, by_token=None):
+    """Installed casks that have no entry of their own in the list."""
+    if installed_tokens is None:
+        installed_tokens = [t for t in subprocess.run(["brew", "list", "--cask", "-1"], capture_output=True,
+                                                      text=True).stdout.split() if t]
+    listed = {e["cmd"].split()[-1] for e in load_entries() if e["cmd"].startswith("brew upgrade --cask ")}
+    if by_token is None:
+        by_token = {}
+        try:
+            cache = subprocess.run(["brew", "--cache"], capture_output=True, text=True).stdout.strip()
+            path = os.path.join(cache, "api", "cask.jws.json")
+            if os.path.exists(path):
+                wanted = set(installed_tokens) - listed
+                with open(path, encoding="utf-8") as f:
+                    data = json.load(f)
+                payload = data.get("payload", data) if isinstance(data, dict) else data
+                for c in (json.loads(payload) if isinstance(payload, str) else payload):
+                    if c.get("token") in wanted:
+                        by_token[c["token"]] = {"token": c["token"], "name": (c.get("name") or [c["token"]])[0],
+                                                "desc": c.get("desc") or ""}
+        except Exception:
+            pass
+    return [dict(by_token.get(t, {"token": t, "name": t, "desc": ""}), token=t)
+            for t in installed_tokens if t not in listed]
+
+
+# ----------------------------------------------------- health check (doctor)
+DOCTOR = {"running": False, "rc": None, "warnings": 0, "output": "", "finished": None}
+
+
+def _log(text):
+    stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    os.makedirs(os.path.dirname(LOG), exist_ok=True)
+    with open(LOG, "a", encoding="utf-8") as f:
+        for line in text.splitlines() or [""]:
+            f.write(f"{stamp}  {line}\n")
+
+
+def start_doctor():
+    with RUN_LOCK:
+        if RUN["running"] or ADOPT["running"] or DOCTOR["running"]:
+            raise UserError(M("busy"))
+        DOCTOR.update(running=True, rc=None, warnings=0, output="", finished=None)
+    threading.Thread(target=_doctor, daemon=True).start()
+
+
+def _doctor():
+    try:
+        r = subprocess.run(["brew", "doctor"], capture_output=True, text=True, timeout=600)
+        out = ((r.stdout or "") + (r.stderr or "")).strip()
+        rc = r.returncode
+    except Exception as e:  # brew missing, timeout …
+        out, rc = str(e), 1
+    warnings = len(re.findall(r"^Warning:", out, re.M))
+    if rc and not warnings:
+        warnings = 1
+    _log("===== brew doctor =====\n" + out + f"\n===== brew doctor: {warnings} =====")
+    DOCTOR.update(running=False, rc=rc, warnings=warnings, output=out, finished=time.time())
 
 
 def start_adopt(items, force):
@@ -966,6 +1063,8 @@ class Handler(BaseHTTPRequestHandler):
             out = {k: ADOPT[k] for k in ("running", "keys", "status", "msg", "added")}
             out["log"] = read_log(ADOPT["log_offset"]) if ADOPT["started"] else ""
             return self._send(200, out)
+        if u.path == "/api/doctor":
+            return self._send(200, DOCTOR)
         if u.path == "/api/log":
             return self._send(200, {"log": read_log()})
         if u.path == "/api/outdated":
@@ -1008,6 +1107,14 @@ class Handler(BaseHTTPRequestHandler):
                     raise UserError(M("locked"))
                 add_entries(body.get("items", []))
                 return self._send(200, self._state())
+            if path == "/api/doctor":
+                start_doctor()
+                return self._send(200, {"ok": True})
+            if path == "/api/nldismiss":
+                data = load_settings()
+                data["nlDismissed"] = sorted(set(data.get("nlDismissed", [])) | {str(t) for t in body.get("tokens", [])})
+                save_settings(data)
+                return self._send(200, {"ok": True})
             if path == "/api/ignore":
                 ig = load_ignore()
                 (ig.add if body.get("ignore", True) else ig.discard)(str(body.get("token", "")))
@@ -1056,6 +1163,9 @@ def main():
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--set-lang"]:          # from the installer: set language
         set_lang(sys.argv[2])
+    elif sys.argv[1:] == ["--migrate"]:             # from the installer: one-time list additions
+        for msg in migrate():
+            print(msg)
     elif sys.argv[1:] == ["--install-schedule"]:   # from the installer: (re)create schedule
         nxt = next_run(apply_schedule(load_schedule()))
         if nxt:
@@ -1155,6 +1265,7 @@ cat > "$UPD_DIR/gui/index.html" <<'__INDEX_HTML__'
   .banner.ok { background: var(--ok-weak); color: var(--ok); }
   .banner.err { background: var(--err-weak); color: var(--err); }
   .banner.info { background: var(--accent-weak); color: var(--accent); }
+  .banner.warn { background: var(--warn-weak); color: var(--warn); }
   dialog { border: none; border-radius: 14px; padding: 0; width: min(520px, 92vw); background: var(--card);
            color: var(--text); box-shadow: 0 20px 60px rgba(0,0,0,.3); }
   dialog::backdrop { background: rgba(0,0,0,.3); }
@@ -1172,6 +1283,9 @@ cat > "$UPD_DIR/gui/index.html" <<'__INDEX_HTML__'
   .offline { position: sticky; top: 0; z-index: 5; background: var(--warn-weak); color: var(--warn);
              text-align: center; padding: 8px; font-size: 13px; }
   .intro { padding: 0 18px 16px; color: var(--muted); font-size: 13px; max-width: 760px; }
+  #nlBanner .nl { padding: 12px 18px; border-top: 1px solid var(--line); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 13px; }
+  #nlBanner .nl > span { flex: 1; min-width: 240px; }
+  #nlBanner .nl code { font-family: var(--mono); font-size: 12px; background: var(--bg); padding: 1px 6px; border-radius: 5px; }
   #notListed .nl { padding: 12px 18px; border-top: 1px solid var(--line); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 13px; }
   #notListed .nl code { font-family: var(--mono); font-size: 12px; background: var(--bg); padding: 1px 6px; border-radius: 5px; }
   details { border-top: 1px solid var(--line); padding: 10px 18px; font-size: 13px; }
@@ -1215,9 +1329,11 @@ cat > "$UPD_DIR/gui/index.html" <<'__INDEX_HTML__'
       <tbody id="rows"></tbody>
     </table>
     <div id="runBanner"></div>
+    <div id="nlBanner"></div>
     <div class="foot">
       <button id="btnAdd" data-i18n="addEntry"></button>
       <button id="btnEditConf" data-i18n="editText" data-i18n-title="editTextTip"></button>
+      <button id="btnDoctor" data-i18n="doctor" data-i18n-title="doctorTip"></button>
       <span class="muted" id="selInfo"></span>
     </div>
   </section>
@@ -1273,6 +1389,7 @@ cat > "$UPD_DIR/gui/index.html" <<'__INDEX_HTML__'
     <div class="hint"><span data-i18n="templates"></span>
       <a data-t="cask" data-i18n="tplCask"></a> ·
       <a data-t="formula" data-i18n="tplFormula"></a> ·
+      <a data-t="all" data-i18n="tplAll"></a> ·
       <a data-t="mas">App Store (mas)</a></div>
     <div class="btns">
       <button type="button" id="dlgCancel" data-i18n="cancel"></button>
@@ -1300,6 +1417,12 @@ const I18N = {
     schedTitle: 'Automatischer Lauf', schedOn: 'Wöchentlich automatisch aktualisieren', schedOnDay: 'am', schedAt: 'um',
     schedClock: 'Uhr', save: 'Speichern', logTitle: 'Protokoll', openLog: 'Ganzes Protokoll öffnen', closeWin: 'Fenster schließen',
     fDesc: 'Was es macht', phProduct: 'z. B. Spotify', phDesc: 'z. B. Musik-Streaming', templates: 'Vorlagen:',
+    tplAll: 'Alles auf einmal', allName: 'Homebrew', allDesc: 'Alle Programme und Apps auf einmal',
+    doctor: 'Gesundheitscheck', doctorTip: 'Prüft mit „brew doctor“, ob Homebrew richtig eingerichtet ist – ändert nichts',
+    doctorRunning: 'Prüfe Homebrew …', doctorOk: 'Gesundheitscheck: Homebrew ist in Ordnung.',
+    doctorWarn: n => `Gesundheitscheck: Homebrew meldet ${n} Hinweis${n > 1 ? 'e' : ''} – Details im Protokoll unten. Updates funktionieren meist trotzdem.`,
+    nlHint: n => `${n} Homebrew-App${n > 1 ? 's stehen' : ' steht'} nicht einzeln in deiner Liste:`,
+    nlCatch: 'Sie werden über „brew upgrade --cask“ mit aktualisiert.', nlAdd: 'Einzeln hinzufügen', nlDismiss: 'Nicht mehr anzeigen',
     tplCask: 'Homebrew-App', tplFormula: 'Kommandozeilen-Programm', cancel: 'Abbrechen', apply: 'Übernehmen',
     dlgAdd: 'Eintrag hinzufügen', dlgEdit: 'Eintrag bearbeiten',
     days: ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'],
@@ -1354,6 +1477,12 @@ const I18N = {
     schedTitle: 'Automatic run', schedOn: 'Update automatically every week', schedOnDay: 'on', schedAt: 'at',
     schedClock: '', save: 'Save', logTitle: 'Log', openLog: 'Open full log', closeWin: 'Close window',
     fDesc: 'What it does', phProduct: 'e.g. Spotify', phDesc: 'e.g. Music streaming', templates: 'Templates:',
+    tplAll: 'Everything at once', allName: 'Homebrew', allDesc: 'All tools and apps at once',
+    doctor: 'Health check', doctorTip: 'Uses “brew doctor” to check that Homebrew is set up correctly – changes nothing',
+    doctorRunning: 'Checking Homebrew …', doctorOk: 'Health check: Homebrew is fine.',
+    doctorWarn: n => `Health check: Homebrew reports ${n} warning${n > 1 ? 's' : ''} – details in the log below. Updates usually still work.`,
+    nlHint: n => `${n} Homebrew app${n > 1 ? 's are' : ' is'} not listed individually:`,
+    nlCatch: 'They are updated by “brew upgrade --cask”.', nlAdd: 'Add individually', nlDismiss: 'Don’t show again',
     tplCask: 'Homebrew app', tplFormula: 'Command-line tool', cancel: 'Cancel', apply: 'Apply',
     dlgAdd: 'Add entry', dlgEdit: 'Edit entry',
     days: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'],
@@ -1408,6 +1537,12 @@ const I18N = {
     schedTitle: 'Exécution automatique', schedOn: 'Mettre à jour automatiquement chaque semaine', schedOnDay: 'le', schedAt: 'à',
     schedClock: '', save: 'Enregistrer', logTitle: 'Journal', openLog: 'Ouvrir le journal complet', closeWin: 'Fermer la fenêtre',
     fDesc: 'Ce que ça fait', phProduct: 'p. ex. Spotify', phDesc: 'p. ex. Streaming musical', templates: 'Modèles :',
+    tplAll: 'Tout à la fois', allName: 'Homebrew', allDesc: 'Tous les outils et applications',
+    doctor: 'Bilan de santé', doctorTip: 'Vérifie avec « brew doctor » que Homebrew est bien configuré – ne modifie rien',
+    doctorRunning: 'Vérification de Homebrew …', doctorOk: 'Bilan de santé : Homebrew est en ordre.',
+    doctorWarn: n => `Bilan de santé : Homebrew signale ${n} avertissement${n > 1 ? 's' : ''} – détails dans le journal ci-dessous. Les mises à jour fonctionnent généralement quand même.`,
+    nlHint: n => `${n} application${n > 1 ? 's' : ''} Homebrew ${n > 1 ? 'ne figurent' : 'ne figure'} pas individuellement dans votre liste :`,
+    nlCatch: 'Elles sont mises à jour par « brew upgrade --cask ».', nlAdd: 'Ajouter individuellement', nlDismiss: 'Ne plus afficher',
     tplCask: 'Application Homebrew', tplFormula: 'Outil en ligne de commande', cancel: 'Annuler', apply: 'Valider',
     dlgAdd: 'Ajouter une entrée', dlgEdit: 'Modifier l’entrée',
     days: ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'],
@@ -1463,7 +1598,7 @@ function applyStatic() {
   if (day) $('schDay').value = day;
   if (scanData) $('btnScan').textContent = T('rescan');
 }
-function setLang(l) { LANG = I18N[l] ? l : 'en'; applyStatic(); render(); renderAdopt(); setLog(lastLog); }
+function setLang(l) { LANG = I18N[l] ? l : 'en'; applyStatic(); render(); renderAdopt(); setLog(lastLog); showBanner(); }
 
 // ============================================================== basics
 const TOKEN = new URLSearchParams(location.search).get('t') || sessionStorage.getItem('updTok') || '';
@@ -1521,9 +1656,12 @@ function updateInfo(cmd) {
   if (!outdated) return null;
   let m = cmd.match(/^brew upgrade --cask\s+(\S+)\s*$/);
   if (m) { const c = outdated.casks[m[1]]; return c ? { upd: true, text: `${c.installed} → ${c.current}` } : { upd: false }; }
-  if (/^brew upgrade(\s+--formula)?\s*$/.test(cmd)) {
-    const n = Object.keys(outdated.formulae).length + (/--formula/.test(cmd) ? 0 : Object.keys(outdated.casks).length);
-    return n ? { upd: true, count: n, title: Object.keys(outdated.formulae).join(', ') } : { upd: false };
+  if (/^brew upgrade(\s+--(formula|cask))?\s*$/.test(cmd)) {
+    const own = new Set(S.entries.map(e => (e.cmd.match(/^brew upgrade --cask\s+(\S+)\s*$/) || [])[1]).filter(Boolean));
+    const f = /--cask/.test(cmd) ? [] : Object.keys(outdated.formulae);
+    const c = /--formula/.test(cmd) ? [] : Object.keys(outdated.casks).filter(t => !/--cask/.test(cmd) || !own.has(t));
+    const n = f.length + c.length;
+    return n ? { upd: true, count: n, title: [...f, ...c].join(', ') } : { upd: false };
   }
   m = cmd.match(/^brew upgrade(?:\s+--formula)?\s+(\S+)\s*$/);
   if (m) { const f = outdated.formulae[m[1]]; return f ? { upd: true, text: `${f.installed} → ${f.current}` } : { upd: false }; }
@@ -1569,6 +1707,9 @@ function render() {
   $('btnRunAll').disabled = running || !active.length;
   $('btnCheck').disabled = running;
   $('btnAdd').disabled = $('btnEditConf').disabled = running;
+  $('btnDoctor').disabled = running || !!doctorTimer;
+  $('btnDoctor').textContent = doctorTimer ? T('doctorRunning') : T('doctor');
+  renderNl();
   $('selInfo').textContent = T('selInfo', active.length, S.entries.length - active.length);
   $('checked').textContent = outdated ? T('checkedAt', fmtClock(new Date(outdated.checked * 1000))) : '';
 
@@ -1606,12 +1747,19 @@ async function saveEntries(entries) {
   catch (e) { alert(e.message); load(); }
 }
 
+// --- banner below the list (kept as key + args so it follows the language)
+let lastBanner = null;
+function runBanner(cls, key, ...args) { lastBanner = cls ? [cls, key, args] : null; showBanner(); }
+function showBanner() {
+  $('runBanner').innerHTML = lastBanner ? `<div class="banner ${lastBanner[0]}">${T(lastBanner[1], ...lastBanner[2])}</div>` : '';
+}
+
 // --- run updates
 async function run(ids) {
   try {
     await api('/api/run', { ids });
     S.run = { running: true, status: Object.fromEntries(ids.map(i => [String(i), 'waiting'])) };
-    $('runBanner').innerHTML = `<div class="banner info">${T('bannerRunning')}</div>`;
+    runBanner('info', 'bannerRunning');
     render(); startPolling();
   } catch (e) { alert(e.message); }
 }
@@ -1625,9 +1773,9 @@ function startPolling() {
         clearInterval(pollTimer); pollTimer = null;
         const vals = Object.values(r.status || {});
         const ok = vals.filter(v => v === 'ok').length, bad = vals.filter(v => v === 'error').length;
-        $('runBanner').innerHTML = r.message === 'busy' ? `<div class="banner err">${T('bannerBusy')}</div>`
-          : bad ? `<div class="banner err">${T('bannerSomeFail', ok, bad)}</div>`
-          : `<div class="banner ok">${T('bannerAllOk', ok)}</div>`;
+        if (r.message === 'busy') runBanner('err', 'bannerBusy');
+        else if (bad) runBanner('err', 'bannerSomeFail', ok, bad);
+        else runBanner('ok', 'bannerAllOk', ok);
         const st = await api('/api/state'); S.lastRun = st.lastRun; S.run = r; render();
         if (outdated) checkOutdated(true);
       }
@@ -1642,6 +1790,47 @@ async function checkOutdated(quiet) {
   catch (e) { if (!quiet) alert(T('checkFailed') + e.message); }
   b.textContent = T('check'); render();
 }
+
+// --- installed Homebrew apps without an entry of their own
+function renderNl() {
+  const nl = (outdated && outdated.notListed) || [], busy = !!S.run.running || !!adoptTimer;
+  if (!nl.length) { $('nlBanner').innerHTML = ''; return; }
+  const catchAll = S.entries.some(e => e.enabled && /^brew upgrade(\s+--cask)?\s*$/.test(e.cmd));
+  $('nlBanner').innerHTML = `<div class="nl"><span>${esc(T('nlHint', nl.length))}
+      ${nl.map(x => `<code title="${esc(x.desc)}">${esc(x.name || x.token)}</code>`).join(' ')}
+      ${catchAll ? `<br><span class="muted">${esc(T('nlCatch'))}</span>` : ''}</span>
+      <button id="btnNlAdd" ${busy ? 'disabled' : ''}>${T('nlAdd')}</button>
+      <button id="btnNlDismiss" class="icon">${T('nlDismiss')}</button></div>`;
+}
+$('nlBanner').addEventListener('click', async e => {
+  const nl = (outdated && outdated.notListed) || [];
+  if (e.target.id === 'btnNlAdd') {
+    try { S = await api('/api/addentries', { items: nl }); outdated.notListed = [];
+          S.entries.forEach((x, i) => x.enabled && selected.add(i)); render(); toast(T('added')); }
+    catch (x) { alert(x.message); }
+  }
+  if (e.target.id === 'btnNlDismiss') {
+    try { await api('/api/nldismiss', { tokens: nl.map(x => x.token) }); outdated.notListed = []; render(); }
+    catch (x) { alert(x.message); }
+  }
+});
+
+// --- health check (brew doctor)
+let doctorTimer = null;
+$('btnDoctor').onclick = async () => {
+  try { await api('/api/doctor', {}); } catch (e) { alert(e.message); return; }
+  runBanner('info', 'doctorRunning');
+  doctorTimer = setInterval(async () => {
+    try {
+      const r = await api('/api/doctor');
+      if (r.running) return;
+      clearInterval(doctorTimer); doctorTimer = null;
+      if (r.warnings) runBanner('warn', 'doctorWarn', r.warnings); else runBanner('ok', 'doctorOk');
+      showLog(); render();
+    } catch (e) {}
+  }, 1000);
+  render();
+};
 
 // --- move apps to Homebrew
 const KIND = { ok: ['ok', 'kOk', ''], auto: ['', 'kAuto', 'kAutoNote'], pkg: ['upd', 'kPkg', 'kPkgNote'], appstore: ['', 'kStore', 'kStoreNote'] };
@@ -1812,7 +2001,11 @@ $('btnAdd').onclick = () => openDialog(null);
 $('dlgCancel').onclick = () => $('dlg').close();
 document.querySelectorAll('[data-t]').forEach(a => a.onclick = () => {
   const name = ($('fProd').value || 'name').toLowerCase().trim().replace(/\s+/g, '-');
-  $('fCmd').value = { cask: `brew upgrade --cask ${name}`, formula: `brew upgrade ${name}`, mas: 'mas upgrade' }[a.dataset.t];
+  if (a.dataset.t === 'all') {
+    if (!$('fProd').value.trim()) $('fProd').value = T('allName');
+    if (!$('fDesc').value.trim()) $('fDesc').value = T('allDesc');
+  }
+  $('fCmd').value = { cask: `brew upgrade --cask ${name}`, formula: `brew upgrade ${name}`, all: 'brew upgrade', mas: 'mas upgrade' }[a.dataset.t];
   $('fCmd').focus();
 });
 $('dlgForm').addEventListener('submit', ev => {
@@ -3165,6 +3358,7 @@ __ICON__
 
 chmod +x "$UPD_DIR/updater.sh" "$UPD_DIR/askpass.sh" "$UPD_DIR/adopt.sh"
 "$PY" "$UPD_DIR/gui/gui.py" --set-lang "$UPD_LANG"
+"$PY" "$UPD_DIR/gui/gui.py" --migrate
 
 # ------------------------------------------------------------------ Updater.app
 rm -rf "$APP"

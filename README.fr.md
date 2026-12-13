@@ -50,9 +50,11 @@ de mise à jour – ou taper des commandes Homebrew dans le Terminal.
 
 | | |
 |---|---|
-| **Rechercher des mises à jour** | Affiche « à jour » ou « Mise à jour : 3.0.6 → 3.0.8 » pour chaque application. |
+| **Rechercher des mises à jour** | Affiche « à jour » ou « Mise à jour : 3.0.6 → 3.0.8 » pour chaque application – et signale les applications Homebrew absentes de votre liste. Un clic suffit pour les ajouter. |
 | **Mettre à jour la sélection / tout** | État en direct pour chaque ligne, plus un journal. Si une mise à jour nécessite les droits d’administrateur, la fenêtre de mot de passe habituelle de macOS s’affiche. |
-| **Modifier la liste** | Ajouter, désactiver, réordonner et supprimer des entrées – ou simplement modifier le fichier texte. Modèles pour les applications Homebrew, les outils en ligne de commande et l’App Store (`mas`). |
+| **Modifier la liste** | Ajouter, désactiver, réordonner et supprimer des entrées – ou simplement modifier le fichier texte. Modèles pour les applications Homebrew, les outils en ligne de commande, « tout à la fois » (`brew upgrade`) et l’App Store (`mas`). |
+| **Rien n’est oublié** | Une entrée globale (`brew upgrade --cask`) met aussi à jour chaque application Homebrew sans ligne propre. |
+| **Bilan de santé** | Un clic lance `brew doctor` et indique si Homebrew est bien configuré. Simple vérification – rien n’est modifié. |
 | **Transférer des applications vers Homebrew** | Analyse `/Applications` et compare avec le catalogue Homebrew. Indique ce qui est **recommandé**, ce qui **se met à jour seul**, ce qui est un **paquet d’installation** et ce qui vient de l’**App Store**. Les applications ouvertes sont détectées et laissées intactes. |
 | **Exécution automatique** | Choisissez le jour et l’heure dans la fenêtre. Fonctionne via `launchd`, même fenêtre fermée. Une notification en cas de succès, une fenêtre en cas d’erreur. |
 | **Langues** | Français, English, Deutsch. L’installateur reprend la langue de votre Mac ; vous pouvez la changer en haut de la fenêtre. |
@@ -105,6 +107,7 @@ La liste est un simple fichier texte :
 Homebrew            | Mettre à jour les listes de Homebrew      | brew update
 Outils Homebrew     | Tous les outils en ligne de commande      | brew upgrade --formula
 iTerm2              | Terminal                                  | brew upgrade --cask iterm2
+Applications Homebrew | Toutes les autres applications Homebrew | brew upgrade --cask
 # App Store         | Apps de l’App Store (nécessite mas)       | mas upgrade
 Homebrew            | Supprimer anciennes versions et fichiers  | brew cleanup
 ```
