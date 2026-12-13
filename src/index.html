@@ -21,15 +21,15 @@
   * { box-sizing: border-box; }
   body { margin: 0; font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
          background: var(--bg); color: var(--text); -webkit-font-smoothing: antialiased; }
-  main { max-width: 1040px; margin: 0 auto; padding: 24px 24px 40px; }
-  header { display: flex; align-items: center; gap: 16px; margin-bottom: 20px; }
-  header .title { flex: 1; min-width: 0; }
+  main { max-width: 1120px; margin: 0 auto; padding: 24px 24px 40px; }
+  header { display: flex; align-items: center; gap: 12px 16px; margin-bottom: 20px; flex-wrap: wrap; }
+  header .title { flex: 1 1 250px; min-width: 250px; }
   header .sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   header .logo { width: 44px; height: 44px; border-radius: 11px; flex: none;
                  background: linear-gradient(160deg, #3aa0ff, #0060df); display: grid; place-items: center; }
   header h1 { font-size: 22px; margin: 0; letter-spacing: -.01em; }
   header .sub { color: var(--muted); font-size: 13px; }
-  header .actions { display: flex; gap: 8px; flex: none; }
+  header .actions { display: flex; gap: 8px; flex: none; flex-wrap: wrap; margin-left: auto; }
   button { font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--text);
            padding: 6px 14px; border-radius: 8px; cursor: pointer; white-space: nowrap; }
   button:hover:not(:disabled) { border-color: var(--muted); }
@@ -134,6 +134,7 @@
       <div class="sub" id="lastrun">–</div>
     </div>
     <div class="actions">
+      <button id="btnDoctor" data-i18n="doctor" data-i18n-title="doctorTip"></button>
       <button id="btnCheck" data-i18n="check" data-i18n-title="checkTip"></button>
       <button id="btnRunAll" data-i18n="runAll"></button>
       <button id="btnRunSel" class="primary"></button>
@@ -155,7 +156,6 @@
     <div class="foot">
       <button id="btnAdd" data-i18n="addEntry"></button>
       <button id="btnEditConf" data-i18n="editText" data-i18n-title="editTextTip"></button>
-      <button id="btnDoctor" data-i18n="doctor" data-i18n-title="doctorTip"></button>
       <span class="muted" id="selInfo"></span>
     </div>
   </section>
@@ -241,7 +241,7 @@ const I18N = {
     fDesc: 'Was es macht', phProduct: 'z. B. Spotify', phDesc: 'z. B. Musik-Streaming', templates: 'Vorlagen:',
     tplAll: 'Alles auf einmal', allName: 'Homebrew', allDesc: 'Alle Programme und Apps auf einmal',
     doctor: 'Gesundheitscheck', doctorTip: 'Prüft mit „brew doctor“, ob Homebrew richtig eingerichtet ist – ändert nichts',
-    doctorRunning: 'Prüfe Homebrew …', doctorOk: 'Gesundheitscheck: Homebrew ist in Ordnung.',
+    doctorRunning: 'Prüfe Homebrew …', doctorToastOk: 'Homebrew ist in Ordnung', doctorToastWarn: n => `Homebrew: ${n} Hinweis${n > 1 ? 'e' : ''} – siehe unter der Liste`, doctorOk: 'Gesundheitscheck: Homebrew ist in Ordnung.',
     doctorWarn: n => `Gesundheitscheck: Homebrew meldet ${n} Hinweis${n > 1 ? 'e' : ''} – Details im Protokoll unten. Updates funktionieren meist trotzdem.`,
     nlHint: n => `${n} Homebrew-App${n > 1 ? 's stehen' : ' steht'} nicht einzeln in deiner Liste:`,
     nlCatch: 'Sie werden über „brew upgrade --cask“ mit aktualisiert.', nlAdd: 'Einzeln hinzufügen', nlDismiss: 'Nicht mehr anzeigen',
@@ -301,7 +301,7 @@ const I18N = {
     fDesc: 'What it does', phProduct: 'e.g. Spotify', phDesc: 'e.g. Music streaming', templates: 'Templates:',
     tplAll: 'Everything at once', allName: 'Homebrew', allDesc: 'All tools and apps at once',
     doctor: 'Health check', doctorTip: 'Uses “brew doctor” to check that Homebrew is set up correctly – changes nothing',
-    doctorRunning: 'Checking Homebrew …', doctorOk: 'Health check: Homebrew is fine.',
+    doctorRunning: 'Checking Homebrew …', doctorToastOk: 'Homebrew is fine', doctorToastWarn: n => `Homebrew: ${n} warning${n > 1 ? 's' : ''} – see below the list`, doctorOk: 'Health check: Homebrew is fine.',
     doctorWarn: n => `Health check: Homebrew reports ${n} warning${n > 1 ? 's' : ''} – details in the log below. Updates usually still work.`,
     nlHint: n => `${n} Homebrew app${n > 1 ? 's are' : ' is'} not listed individually:`,
     nlCatch: 'They are updated by “brew upgrade --cask”.', nlAdd: 'Add individually', nlDismiss: 'Don’t show again',
@@ -361,7 +361,7 @@ const I18N = {
     fDesc: 'Ce que ça fait', phProduct: 'p. ex. Spotify', phDesc: 'p. ex. Streaming musical', templates: 'Modèles :',
     tplAll: 'Tout à la fois', allName: 'Homebrew', allDesc: 'Tous les outils et applications',
     doctor: 'Bilan de santé', doctorTip: 'Vérifie avec « brew doctor » que Homebrew est bien configuré – ne modifie rien',
-    doctorRunning: 'Vérification de Homebrew …', doctorOk: 'Bilan de santé : Homebrew est en ordre.',
+    doctorRunning: 'Vérification de Homebrew …', doctorToastOk: 'Homebrew est en ordre', doctorToastWarn: n => `Homebrew : ${n} avertissement${n > 1 ? 's' : ''} – voir sous la liste`, doctorOk: 'Bilan de santé : Homebrew est en ordre.',
     doctorWarn: n => `Bilan de santé : Homebrew signale ${n} avertissement${n > 1 ? 's' : ''} – détails dans le journal ci-dessous. Les mises à jour fonctionnent généralement quand même.`,
     nlHint: n => `${n} application${n > 1 ? 's' : ''} Homebrew ${n > 1 ? 'ne figurent' : 'ne figure'} pas individuellement dans votre liste :`,
     nlCatch: 'Elles sont mises à jour par « brew upgrade --cask ».', nlAdd: 'Ajouter individuellement', nlDismiss: 'Ne plus afficher',
@@ -648,6 +648,7 @@ $('btnDoctor').onclick = async () => {
       if (r.running) return;
       clearInterval(doctorTimer); doctorTimer = null;
       if (r.warnings) runBanner('warn', 'doctorWarn', r.warnings); else runBanner('ok', 'doctorOk');
+      toast(r.warnings ? T('doctorToastWarn', r.warnings) : T('doctorToastOk'));
       showLog(); render();
     } catch (e) {}
   }, 1000);

@@ -34,7 +34,7 @@ open_window() {
   local url="$1" b
   for b in "Google Chrome" "Brave Browser"; do
     if [ -d "/Applications/$b.app" ]; then
-      open -na "$b" --args --app="$url" --window-size=1120,860 && return
+      open -na "$b" --args --app="$url" --window-size=1240,880 && return
     fi
   done
   open "$url"
